@@ -179,5 +179,5 @@ export async function planTrip(req: TripRequest | null, signal: AbortSignal): Pr
   const first = await postPlan(trip, signal)
   if (!first.weather_urls) return checkPlan(first)
   const forecasts = await fetchForecasts(first.weather_urls, signal)
-  return checkPlan(await postPlan({ ...trip, forecasts }, signal))
+  return checkPlan(await postPlan({ ...trip, forecasts, weather_token: first.weather_token }, signal))
 }

@@ -1,14 +1,13 @@
-"""Hourly forecasts from Open-Meteo, fetched in batches and cached."""
+"""Hourly forecasts from Open-Meteo: which locations to fetch, and validation of what the browser fetched."""
 
+import hashlib
 import math
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import requests
 from django.conf import settings
-from django.core.cache import cache
 
-from .providers import USER_AGENT, ProviderError
+from .providers import ProviderError
 
 BATCH = 60  # Open-Meteo accepts many locations per request; keep URLs a sane length
 UNITS = {
@@ -16,7 +15,6 @@ UNITS = {
     "wind_gusts_10m": ("mp/h", "mph"),
     "rain": ("inch",), "showers": ("inch",), "snowfall": ("inch",),
 }
-CACHE_S = 30 * 60
 
 
 RESOLUTIONS = (0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.75, 1.0)  # degrees; finest first
@@ -44,35 +42,8 @@ def _params(keys: list[tuple[float, float]], start: datetime, hours: int) -> dic
     }
 
 
-def _fetch_batch(keys: list[tuple[float, float]], start: datetime, hours: int) -> dict:
-    params = _params(keys, start, hours)
-    for attempt in range(2):
-        try:
-            resp = requests.get(
-                settings.OPEN_METEO_URL, params=params, timeout=(4, 10), headers={"User-Agent": USER_AGENT}
-            )
-        except (requests.Timeout, requests.ConnectionError) as exc:
-            if attempt:  # timeouts happen under load; retry
-                raise ProviderError("Weather service unavailable.") from exc
-            continue
-        except requests.RequestException as exc:
-            raise ProviderError("Weather service unavailable.") from exc
-        if resp.status_code == 429:  # free tier is limited per minute; wait for the window to roll
-            raise ProviderError("Weather service is rate limiting us. Try again in a minute.")
-        if resp.status_code == 200:
-            break
-        if attempt or resp.status_code < 500:
-            raise ProviderError(f"Weather service error ({resp.status_code})")
-
-    try:
-        data = resp.json()
-    except ValueError as exc:
-        raise ProviderError("Incomplete weather forecast. Try an earlier departure or retry later.") from exc
-    return _parse_forecast(data, keys, start, hours)
-
-
 def _parse_forecast(data, keys: list[tuple[float, float]], start: datetime, hours: int) -> dict:
-    """Validate an Open-Meteo response (server- or browser-fetched) for `keys`, in order."""
+    """Validate a browser-fetched Open-Meteo response for `keys`, in order."""
     times = [(start + timedelta(hours=i)).strftime("%Y-%m-%dT%H:00") for i in range(hours)]
     out = {}
     try:
@@ -115,31 +86,36 @@ def _grid(points: list[tuple[float, float]]) -> tuple[list[tuple[float, float]],
 
 
 class WeatherNeeded(Exception):
-    """The browser must fetch these Open-Meteo URLs and send the responses back."""
+    """The browser must fetch these Open-Meteo URLs and send the responses back with `token`."""
 
-    def __init__(self, urls: list[str]):
+    def __init__(self, urls: list[str], token: str):
         super().__init__("Forecasts needed")
         self.urls = urls
+        self.token = token
 
 
-def supplied(forecasts):
+def supplied(forecasts, token: str | None = None):
     """An hourly() stand-in that uses forecasts the browser fetched.
 
     Hosting IPs are shared, and Open-Meteo's free quota is per IP, so the visitor's
     browser fetches the forecasts and the server only validates and scores them.
-    First call (forecasts None) raises WeatherNeeded with the exact URLs to fetch.
+    First call (forecasts None) raises WeatherNeeded with the exact URLs to fetch and a
+    token naming those locations. The forecasts are only used if the token comes back
+    unchanged, so they can never be applied to a different set of places (for example
+    when the server restarted between the two requests and found other routes).
     """
 
     def hourly_from_browser(points, start, hours):
         start = _floor_hour(start)
         keys, res = _grid(points)
         batches = [keys[i : i + BATCH] for i in range(0, len(keys), BATCH)]
+        expected = hashlib.sha1(repr((keys, start.isoformat(), hours)).encode()).hexdigest()[:16]
         if forecasts is None:
             raise WeatherNeeded([
                 requests.Request("GET", settings.OPEN_METEO_URL, params=_params(b, start, hours)).prepare().url
                 for b in batches
-            ])
-        if not isinstance(forecasts, list) or len(forecasts) != len(batches):
+            ], expected)
+        if token != expected or not isinstance(forecasts, list) or len(forecasts) != len(batches):
             raise ProviderError("Forecasts do not match this trip. Plan the trip again.")
         found = {}
         for batch, data in zip(batches, forecasts):
@@ -147,29 +123,3 @@ def supplied(forecasts):
         return (lambda lat, lon: found[grid_key(lat, lon, res)]), start, res
 
     return hourly_from_browser
-
-
-def hourly(points: list[tuple[float, float]], start: datetime, hours: int):
-    """Forecast series for each point, `hours` long, beginning at `start` floored to the hour (UTC).
-
-    Uses the finest grid that keeps the request within BUDGET locations, so very long
-    trips sampled every 10 miles still fit the free tier.
-    Returns (lookup(lat, lon) -> {"wind", "gust", "rain", "snow"} lists, start_hour, resolution).
-    """
-    start = _floor_hour(start)
-    keys, res = _grid(points)
-    tag = f"wx:{start:%Y%m%d%H}:{hours}"
-    found, missing = {}, []
-    for k in keys:
-        hit = cache.get(f"{tag}:{k[0]}:{k[1]}")
-        if hit is None:
-            missing.append(k)
-        else:
-            found[k] = hit
-    batches = [missing[i : i + BATCH] for i in range(0, len(missing), BATCH)]
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        for result in pool.map(lambda b: _fetch_batch(b, start, hours), batches):
-            for k, series in result.items():
-                cache.set(f"{tag}:{k[0]}:{k[1]}", series, CACHE_S)
-                found[k] = series
-    return (lambda lat, lon: found[grid_key(lat, lon, res)]), start, res

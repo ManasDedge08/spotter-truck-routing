@@ -71,12 +71,12 @@ def plan(request):
     if interval not in INTERVALS:
         return _bad("Checkpoint interval must be 10, 25 or 50 miles.")
 
-    forecasts = body.get("forecasts")
     try:
-        result = planner.plan(origin, destination, departure, load_lb, interval, forecasts)
+        result = planner.plan(origin, destination, departure, load_lb, interval,
+                              body.get("forecasts"), body.get("weather_token"))
     except WeatherNeeded as need:
-        # The visitor's browser fetches these and repeats the request with `forecasts`.
-        return JsonResponse({"weather_urls": need.urls})
+        # The visitor's browser fetches these and repeats the request with `forecasts` and the token.
+        return JsonResponse({"weather_urls": need.urls, "weather_token": need.token})
     except InvalidTrip as exc:
         return _bad(str(exc))
     except ProviderError as exc:

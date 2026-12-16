@@ -30,7 +30,10 @@ ROOT_URLCONF = "config.urls"
 WSGI_APPLICATION = "config.wsgi.application"
 DATABASES = {}
 
-CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "OPTIONS": {"MAX_ENTRIES": 20000}}}
+# Route sets are 1-5 MB each and only need to survive the seconds between a plan's two
+# requests. Django's in-memory cache keeps expired entries until it is full, so keep it small
+# enough for the 512 MB free instance.
+CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "OPTIONS": {"MAX_ENTRIES": 50}}}
 
 STATIC_URL = "/static/"
 # The built React app is served from the site root by WhiteNoise.

@@ -35,10 +35,10 @@ test('browser fetches the forecasts the server asks for, then sends them back', 
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     if (url === weatherUrl) return Response.json({hourly: {}})
     posts.push(JSON.parse(options.body))
-    return Response.json(posts.length === 1 ? {weather_urls: [weatherUrl]} : plan)
+    return Response.json(posts.length === 1 ? {weather_urls: [weatherUrl], weather_token: 't1'} : plan)
   })
   assert.deepEqual(await planTrip(trip, new AbortController().signal), plan)
-  assert.deepEqual(posts[1], {...placed, forecasts: [{hourly: {}}]})
+  assert.deepEqual(posts[1], {...placed, forecasts: [{hourly: {}}], weather_token: 't1'})
 })
 
 test('server cannot point the browser at other hosts', async t => {
@@ -54,4 +54,19 @@ test('a picked suggestion is reused without a second place lookup', async t => {
   assert.deepEqual(found.map(p => p.label), ['Denver, Colorado, United States'])
   assert.deepEqual(await geocode('Denver, Colorado, United States', signal), found[0])
   assert.equal(fetch.mock.callCount(), 1)
+})
+
+test('city search falls back to Photon when Nominatim refuses', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async url => url.startsWith('https://nominatim.')
+    ? new Response('', {status: 403})
+    : Response.json({features: [{geometry: {coordinates: [-97.74, 30.27]},
+        properties: {name: 'Austin', state: 'Texas', country: 'United States'}}]}))
+  const place = await geocode('Austin TX fallback test', new AbortController().signal)
+  assert.deepEqual(place, {lat: 30.27, lon: -97.74, label: 'Austin, Texas, United States'})
+  assert.equal(fetch.mock.callCount(), 2)
+})
+
+test('both place services down asks for coordinates', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('', {status: 503}))
+  await assert.rejects(geocode('Nowhere fallback test', new AbortController().signal), /Try "lat, lon"/)
 })

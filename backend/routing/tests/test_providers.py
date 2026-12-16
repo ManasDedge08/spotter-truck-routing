@@ -118,7 +118,7 @@ class ApiTests(SimpleTestCase):
     def test_browser_fetches_forecasts_then_gets_the_plan(self, direct):
         direct.return_value = [providers._route([(40, -70), (42, -80)], [0, 36000], 550, 36000, "valhalla-truck")]
         first = self.post(self.trip).json()
-        urls = first["weather_urls"]
+        urls, token = first["weather_urls"], first["weather_token"]
         self.assertTrue(urls and all(u.startswith("https://api.open-meteo.com/") for u in urls))
         calls = direct.call_count
 
@@ -135,7 +135,10 @@ class ApiTests(SimpleTestCase):
                               "rain": zero, "showers": zero, "snowfall": zero}}
             return [one] * len(query["latitude"][0].split(","))
 
-        plan = self.post({**self.trip, "forecasts": [calm(u) for u in urls]}).json()
+        forecasts = [calm(u) for u in urls]
+        stale = self.post({**self.trip, "forecasts": forecasts, "weather_token": "0" * 16})
+        self.assertEqual(stale.status_code, 502)  # forecasts for another set of places
+        plan = self.post({**self.trip, "forecasts": forecasts, "weather_token": token}).json()
         self.assertEqual(direct.call_count, calls)  # routes reused from the first request
         self.assertEqual(plan["routes"][0]["summary"]["max_level"], "Low")
 

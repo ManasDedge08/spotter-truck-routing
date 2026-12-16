@@ -1,8 +1,8 @@
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
-import requests
-from django.core.cache import cache
+from urllib.parse import parse_qs, urlparse
+
 from django.test import SimpleTestCase
 
 from routing import weather
@@ -27,43 +27,46 @@ def forecast():
     }
 
 
-class WeatherTests(SimpleTestCase):
-    def setUp(self):
-        cache.clear()
-        self.addCleanup(cache.clear)
-        self.get = self.enterContext(patch("routing.weather.requests.get"))
-        self.response = self.get.return_value
-        self.response.status_code = 200
-        self.response.json.return_value = forecast()
+def ask(points, start=START, hours=2):
+    """First request: the URLs to fetch and the token to send back."""
+    try:
+        weather.supplied(None)(points, start, hours)
+    except weather.WeatherNeeded as need:
+        return need.urls, need.token
+    raise AssertionError("expected WeatherNeeded")
 
-    def test_grid_deduplication_utc_window_and_cache(self):
+
+def answer(points, forecasts, start=START, hours=2):
+    """Second request: forecasts sent back with the token from the first."""
+    _, token = ask(points, start, hours)
+    return weather.supplied(forecasts, token)(points, start, hours)
+
+
+class WeatherTests(SimpleTestCase):
+    def test_grid_deduplication_and_utc_window(self):
         local = datetime(2026, 12, 16, 14, 15, tzinfo=timezone(timedelta(hours=5, minutes=30)))
         neighbor = (41.901, -87.601)
-        lookup, start, resolution = weather.hourly([POINT, neighbor], local, 2)
-        self.assertEqual(start, START)
-        self.assertEqual(resolution, 0.05)
+        urls, _ = ask([POINT, neighbor], local)
+        query = parse_qs(urlparse(urls[0]).query)
+        self.assertEqual(query["latitude"], ["41.90"])  # both points share one cell
+        self.assertEqual(query["start_hour"], ["2026-12-16T08:00"])
+        self.assertEqual(query["end_hour"], ["2026-12-16T09:00"])
+        lookup, start, resolution = answer([POINT, neighbor], [forecast()], local)
+        self.assertEqual((start, resolution), (START, 0.05))
         self.assertEqual(lookup(*neighbor), {
             "wind": [10, 35], "gust": [22, 42], "rain": [0, 0.1], "snow": [0, 1],
         })
-        params = self.get.call_args.kwargs["params"]
-        self.assertEqual(params["latitude"], "41.90")
-        self.assertEqual(params["start_hour"], "2026-12-16T08:00")
-        self.assertEqual(params["end_hour"], "2026-12-16T09:00")
-        cached, _, _ = weather.hourly([POINT], START, 2)
-        self.assertEqual(cached(*POINT), lookup(*POINT))
-        self.get.assert_called_once()
 
     def test_multiple_locations_preserve_their_forecasts(self):
         first, second = forecast(), forecast()
         second["location_id"] = 1
         second["hourly"]["wind_speed_10m"] = [55, 60]
-        self.response.json.return_value = [first, second]
-        lookup, _, _ = weather.hourly([POINT, (40, -80)], START, 2)
+        points = [POINT, (40, -80)]
+        lookup, _, _ = answer(points, [[first, second]])
         self.assertEqual(lookup(*POINT)["wind"], [55, 60])
         self.assertEqual(lookup(40, -80)["wind"], [10, 35])
-        self.response.json.return_value.reverse()
         with self.assertRaises(ProviderError):
-            weather._fetch_batch([POINT, (40, -80)], START, 2)
+            answer(points, [[second, first]])
 
     def test_missing_or_invalid_readings_never_treated_as_calm(self):
         for field, values in (
@@ -74,40 +77,25 @@ class WeatherTests(SimpleTestCase):
             with self.subTest(field=field):
                 data = forecast()
                 data["hourly"][field] = values
-                self.response.json.return_value = data
                 with self.assertRaises(ProviderError):
-                    weather._fetch_batch([POINT], START, 2)
+                    answer([POINT], [data])
 
-    def test_wrong_units_missing_locations_and_invalid_json(self):
-        self.response.json.return_value["hourly_units"]["rain"] = "mm"
-        with self.assertRaises(ProviderError):
-            weather._fetch_batch([POINT], START, 2)
-        self.response.json.return_value = [forecast()]
-        with self.assertRaises(ProviderError):
-            weather._fetch_batch([POINT, (40, -80)], START, 2)
-        self.response.json.side_effect = ValueError("invalid response")
-        with self.assertRaises(ProviderError):
-            weather._fetch_batch([POINT], START, 2)
+    def test_wrong_units_missing_locations_and_junk(self):
+        data = forecast()
+        data["hourly_units"]["rain"] = "mm"
+        for forecasts, points in (([data], [POINT]), ([[forecast()]], [POINT, (40, -80)]),
+                                  (["not a forecast"], [POINT]), ([], [POINT]), ("x", [POINT])):
+            with self.subTest(forecasts=forecasts), self.assertRaises(ProviderError):
+                answer(points, forecasts)
 
-    def test_rate_limit_stops_without_retry(self):
-        self.response.status_code = 429
-        with self.assertRaisesRegex(ProviderError, "minute"):
-            weather._fetch_batch([POINT], START, 2)
-        self.get.assert_called_once()
-
-    def test_recovers_once_from_connection_timeout(self):
-        self.get.side_effect = [requests.Timeout(), self.response]
-        self.assertEqual(weather._fetch_batch([POINT], START, 2)[POINT]["wind"], [10, 35])
-        self.assertEqual(self.get.call_count, 2)
-
-    def test_persistent_outage_has_bounded_retries(self):
-        self.response.status_code = 503
-        with self.assertRaisesRegex(ProviderError, "503"):
-            weather._fetch_batch([POINT], START, 2)
-        self.assertEqual(self.get.call_count, 2)
+    def test_forecasts_for_other_places_are_refused(self):
+        _, token = ask([(40, -80)])
+        with self.assertRaisesRegex(ProviderError, "Plan the trip again"):
+            weather.supplied([forecast()], token)([POINT], START, 2)
+        with self.assertRaisesRegex(ProviderError, "Plan the trip again"):
+            weather.supplied([forecast()], None)([POINT], START, 2)
 
     @patch("routing.weather.BUDGET", 1)
     def test_grid_budget_is_enforced_even_on_long_trips(self):
         with self.assertRaises(ProviderError):
-            weather.hourly([POINT, (40, -80)], START, 2)
-        self.get.assert_not_called()
+            ask([POINT, (40, -80)])
