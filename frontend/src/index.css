@@ -1,0 +1,105 @@
+:root {
+  font-family: Overpass, system-ui, sans-serif;
+  color: #142e37;
+  background: #f2f5f5;
+  font-size: 15px;
+  --green: #006457;
+  --border: #d7e0e1;
+  --slate: #49606a;
+  accent-color: var(--green);
+}
+* { box-sizing: border-box }
+body, h1, h2, p, fieldset { margin: 0 }
+button, input, select { font: inherit; color: inherit; min-width: 0 }
+button, summary, select, input[type=range], input[type=checkbox] { cursor: pointer }
+:focus-visible { outline: 3px solid #2866ca; outline-offset: 2px }
+#root { display: flex; flex-direction: column; min-height: 100dvh }
+header, form, .places, .line, .player, h1, .legend, .legend span, .choice b, .timeline label { display: flex; align-items: center }
+header, form { padding-inline: clamp(16px, 2vw, 36px) }
+header { background: #102e36; color: white; gap: 18px; height: 62px }
+h1 { gap: 8px; font-size: 25px; font-weight: 800; letter-spacing: -1px }
+header span { color: #d2e4e5; border-left: 1px solid #557079; padding-left: 18px; font-size: 14px }
+header small { margin-left: auto; color: #d2e4e5 }
+form { background: white; padding-block: 16px 19px; gap: 16px; align-items: end; border-bottom: 1px solid var(--border) }
+fieldset { border: none; padding: 0; min-width: 0; flex: 1; display: grid; grid-template-columns: minmax(310px, 2.2fr) minmax(230px, 1fr) minmax(90px,.52fr) minmax(124px,.6fr); gap: 14px }
+form label { min-width: 0; font-weight: 600; font-size: 13px; flex: 1; color: var(--slate) }
+.places { gap: 6px; align-items: end }
+form input, select { margin-top: 5px; background: white; border: 1px solid #b8c8cc; display: block; font-weight: 400; font-size: 15px; padding: 0 11px; width: 100%; border-radius: 7px; height: 42px; color: #142e37 }
+.swap { font-size: 22px; background: transparent; color: var(--green); border: 0; height: 42px; padding: 0 4px }
+.submit, .player button { border: 0; color: white; background: var(--green); font-weight: 800; height: 42px; border-radius: 7px }
+.submit { min-width: 136px; font-size: 16px }
+.submit span { margin-left: 10px }
+.submit:hover, .player button:hover { background: #004f43 }
+.alert, .loading { padding: 9px 20px; background: #fff0d9; color: #7b3904; text-align: center; font-weight: 600 }
+.loading { background: #d9eee6; color: var(--green) }
+main { flex: 1; display: grid; grid-template-columns: clamp(345px, 27vw, 420px) 1fr; min-width: 0 }
+main > aside { background: white; padding: 20px clamp(16px, 1.5vw, 28px); border-right: 1px solid var(--border); min-width: 0; overflow-wrap: anywhere }
+.overview strong, .metrics, .track .line, .player small { font: 600 11px/1.4 'Overpass Mono', monospace }
+.overview strong { color: var(--green); text-transform: uppercase; letter-spacing: 1.4px }
+h2 { font-size: 25px; letter-spacing: -.8px; line-height: 1.22; margin-block: 4px }
+p, details { font-size: 13px; line-height: 1.42; color: var(--slate) }
+.decision { background: var(--green); border: 1px solid white; outline: 3px solid var(--green); border-radius: 7px; padding: 12px 14px; color: white; margin: 18px 3px }
+.decision strong { font-size: 17px }
+.decision p { color: white; margin-top: 3px; line-height: 1.35 }
+.blocked { background: #602780; outline-color: #602780 }
+.choices { display: grid; gap: 10px; margin-block: 14px }
+.choice { padding: 12px 13px; border: 1px solid var(--border); border-radius: 9px; background: white; text-align: left; font-variant-numeric: tabular-nums; color: var(--slate); font-size: 13px }
+.choice[aria-pressed=true] { box-shadow: inset 0 0 0 1px currentColor; background: #f6fafb }
+.choice:hover { background: #eef6f6 }
+.line { justify-content: space-between; gap: 8px }
+.choice .line:first-child { color: #142e37; margin-bottom: 3px; font-size: 16px }
+.choice b i { width: 22px; height: 5px; border-radius: 6px; margin-right: 7px }
+.strip { display: flex; height: 6px; overflow: hidden; border-radius: 4px; margin: 9px 0 6px }
+.metrics span:last-child { flex: none }
+details p { margin-top: 7px }
+summary { font-weight: 600 }
+.workspace { min-width: 0; display: flex; flex-direction: column }
+.map-frame { flex: 1; position: relative; min-height: 400px }
+.legend { position: absolute; left: 14px; top: 14px; background: white; border-radius: 7px; padding: 9px 12px; gap: 13px; font-size: 12px; font-weight: 600; box-shadow: 0 1px 5px #16363d30; pointer-events: none; flex-wrap: wrap; max-width: calc(100% - 72px) }
+.legend span { gap: 5px }
+.legend i { width: 10px; height: 10px; border-radius: 50% }
+.timeline { background: white; padding: 16px 24px 18px; border-top: 1px solid var(--border) }
+.timeline label { font-size: 14px; gap: 6px; cursor: pointer }
+.timeline input[type=checkbox] { width: 17px; height: 17px }
+.player { margin-top: 10px; gap: 18px }
+.player button { border-radius: 50%; flex: 0 0 42px; font-size: 16px }
+.track { flex: 1 }
+.track input { width: 100%; margin: 0; height: 24px; display: block }
+.track .line, .player small { color: var(--slate) }
+output { text-align: right; min-width: 135px; font-variant-numeric: tabular-nums }
+.player small { display: block }
+@media(min-width: 1001px) {
+  #root { height: 100dvh }
+  main { min-height: 490px }
+  main > aside { overflow-y: auto }
+}
+@media(max-width: 1000px) {
+  fieldset { grid-template-columns: minmax(225px, 1.3fr) 1fr 1fr }
+  .places { grid-column: 1/-1 }
+  form { align-items: end }
+  .workspace { position: sticky; top: 0; height: min(100dvh, 670px) }
+  .legend { gap: 6px 10px; font-size: 11px }
+  .player { gap: 10px }
+  .timeline { padding: 12px }
+}
+@media(max-width: 760px) {
+  header { height: 52px }
+  header span { display: none }
+  form { display: grid; gap: 10px; padding-block: 12px }
+  fieldset { grid-template-columns: 1fr 1fr; gap: 10px }
+  fieldset > label:first-of-type { grid-column: 1/-1 }
+  form input, select { font-size: 16px }
+  main { display: flex; flex-direction: column }
+  main > aside { display: contents }
+  .overview { padding: 14px 16px 0 }
+  .decision { margin: 14px 18px }
+  .choices { padding: 0 16px 4px; display: flex; overflow-x: auto; scroll-snap-type: x mandatory; margin: 0 0 10px; scroll-padding: 16px }
+  .choice { flex: 0 0 min(85vw, 335px); scroll-snap-align: start }
+  details { order: 1; padding: 16px }
+  .workspace { position: static; height: auto }
+  .map-frame { min-height: max(410px, 55dvh) }
+  .legend { left: 8px; top: 9px; padding: 6px 9px }
+  .player { flex-wrap: wrap }
+  output { min-width: auto; font-size: 13px }
+  .track { min-width: 145px }
+}
