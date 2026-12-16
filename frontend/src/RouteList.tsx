@@ -1,5 +1,5 @@
 import type { Plan, PlannedRoute } from './api'
-import { RISK_COLORS, RISK_LEVELS, ROUTE_COLORS, duration, miles, when } from './format'
+import { RISK_COLORS, RISK_LEVELS, duration, miles, routeColor, when } from './format'
 
 function RiskStrip({ route }: { route: PlannedRoute }) {
   const stops = route.checkpoints
@@ -30,7 +30,7 @@ export default function RouteList({plan, selected, onSelect}: {
     <div className="choices">
       {routes.map(route => {
         const s = route.summary
-        const color = ROUTE_COLORS[route.id]
+        const color = routeColor(route.id)
         return <button key={route.id} className="choice" aria-pressed={selected === route.id}
           onClick={() => onSelect(route.id)} style={selected === route.id ? {borderColor: color} : undefined}>
           <span className="line"><b><i style={{background: color}} />{route.name}</b>

@@ -1,52 +1,136 @@
 :root {
   font-family: Overpass, system-ui, sans-serif;
-  color: #142e37;
-  background: #f2f5f5;
+  color: var(--ink);
+  background: var(--page);
   font-size: 15px;
+  color-scheme: light;
+  --ink: #142e37;
+  --page: #f2f5f5;
+  --surface: white;
+  --raised: #f6fafb;
+  --hover: #eef6f6;
+  --picked: #e6f0ee;
   --green: #006457;
+  --green-hover: #004f43;
+  --green-ink: #006457;
   --border: #d7e0e1;
+  --field: #b8c8cc;
   --slate: #49606a;
+  --focus: #2866ca;
+  --header: #102e36;
+  --alert-bg: #fff0d9;
+  --alert-ink: #7b3904;
+  --loading-bg: #d9eee6;
+  --shadow: rgb(20 46 55 / .16);
+  /* Route lines avoid every risk hue, so a line is never read as a risk level. */
+  --route-0: #006457;
+  --route-1: #2866ca;
+  --route-2: #5b6472;
+  --map-bg: #eef2f1;
+  --map-grid: #dfe6e5;
+  --casing: white;
+  --label-bg: #142e3c;
+  --label-ink: white;
+  --heat-opacity: .58;
+  --track: #d7e0e1;
+  --decision-bg: var(--green);
+  --decision-ink: white;
+  --decision-ring: var(--green);
+  --heat-calm: .48;
   accent-color: var(--green);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+/* Dark: cab at night. Warm, dim charcoal like a dashboard after dark, low glare for a night-shift
+   dispatcher. Surfaces stay neutral-warm; colour comes from the data (risk and the three routes). */
+[data-theme=dark] {
+  color-scheme: dark;
+  --ink: #ede5d8;
+  --slate: #aba294;
+  --page: #14120f;
+  --surface: #1b1915;
+  --raised: #24211c;
+  --hover: #221f1a;
+  --picked: #2b2721;
+  --border: #302c26;
+  --field: #463f37;
+  --header: #0f0d0b;
+  --focus: #d8c7a3;
+  --shadow: rgb(0 0 0 / .5);
+  --green: #2f6a50;
+  --green-hover: #387a5d;
+  --green-ink: #c9b994;
+  --track: #39342c;
+  --decision-bg: #1f2f24;
+  --decision-ink: #eaf0e3;
+  --decision-ring: var(--border);
+  --alert-bg: #3a2a15;
+  --alert-ink: #f0cb8e;
+  --loading-bg: #242019;
+  --route-0: #f1e7d3;
+  --route-1: #86aedc;
+  --route-2: #8e8576;
+  --map-bg: #16140f;
+  --map-grid: #1e1b16;
+  --map-land: #16140f;
+  --map-fill: #191712;
+  --map-water: #1b2224;
+  --map-road: #2a2620;
+  --map-boundary: #3f3a32;
+  --map-label: #8f8676;
+  --map-halo: #16140f;
+  --casing: #14120f;
+  --label-bg: #ede5d8;
+  --label-ink: #14120f;
+  /* Calm weather stays a faint wash on dark (it read as a murky blanket); storms carry the colour. */
+  --heat-opacity: .55;
+  --heat-calm: .08;
+  --heat-low: .12;
 }
 * { box-sizing: border-box }
 body, h1, h2, p, fieldset { margin: 0 }
 button, input, select { font: inherit; color: inherit; min-width: 0 }
 button, summary, select, input[type=range], input[type=checkbox] { cursor: pointer }
-:focus-visible { outline: 3px solid #2866ca; outline-offset: 2px }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px }
 #root { display: flex; flex-direction: column; min-height: 100dvh }
 header, form, .places, .line, .player, h1, .legend, .legend span, .choice b, .timeline label { display: flex; align-items: center }
 header, form { padding-inline: clamp(16px, 2vw, 36px) }
-header { background: #102e36; color: white; gap: 18px; height: 62px }
+header { background: var(--header); color: white; gap: 18px; height: 62px }
 h1 { gap: 8px; font-size: 25px; font-weight: 800; letter-spacing: -1px }
 header span { color: #d2e4e5; border-left: 1px solid #557079; padding-left: 18px; font-size: 14px }
 header small { margin-left: auto; color: #d2e4e5 }
-form { background: white; padding-block: 16px 19px; gap: 16px; align-items: end; border-bottom: 1px solid var(--border) }
+.skip { position: absolute; left: 12px; top: -60px; z-index: 50; padding: 10px 14px; border-radius: 7px; background: var(--surface); color: var(--ink); font-weight: 600 }
+.skip:focus { top: 10px }
+.theme { flex: none; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 1px solid #557079; border-radius: 7px; background: transparent; color: #d2e4e5 }
+form { background: var(--surface); padding-block: 16px 19px; gap: 16px; align-items: end; border-bottom: 1px solid var(--border) }
 fieldset { border: none; padding: 0; min-width: 0; flex: 1; display: grid; grid-template-columns: minmax(310px, 2.2fr) minmax(230px, 1fr) minmax(90px,.52fr) minmax(124px,.6fr); gap: 14px }
 form label { min-width: 0; font-weight: 600; font-size: 13px; flex: 1; color: var(--slate) }
 .places { gap: 6px; align-items: end }
-form input, select { margin-top: 5px; background: white; border: 1px solid #b8c8cc; display: block; font-weight: 400; font-size: 15px; padding: 0 11px; width: 100%; border-radius: 7px; height: 42px; color: #142e37 }
-.swap { font-size: 22px; background: transparent; color: var(--green); border: 0; height: 42px; padding: 0 4px }
+form input, select { margin-top: 5px; background: var(--surface); border: 1px solid var(--field); display: block; font-weight: 400; font-size: 15px; padding: 0 11px; width: 100%; border-radius: 7px; height: 42px; color: var(--ink) }
+/* Safari sets a date field's text off-centre in a fixed-height box; a line box as tall as the inside centres it everywhere. */
+input[type=datetime-local] { line-height: 40px }
+input::-webkit-datetime-edit, input::-webkit-datetime-edit-fields-wrapper { padding-block: 0 }
+input::-webkit-date-and-time-value { text-align: left }
+.swap { font-size: 22px; background: transparent; color: var(--green-ink); border: 0; height: 42px; padding: 0 4px }
 .submit, .player button { border: 0; color: white; background: var(--green); font-weight: 800; height: 42px; border-radius: 7px }
 .submit { min-width: 136px; font-size: 16px }
 .submit span { margin-left: 10px }
-.alert, .loading { padding: 9px 20px; background: #fff0d9; color: #7b3904; text-align: center; font-weight: 600 }
-.loading { background: #d9eee6; color: var(--green) }
+.alert, .loading { padding: 9px 20px; background: var(--alert-bg); color: var(--alert-ink); text-align: center; font-weight: 600 }
+.loading { background: var(--loading-bg); color: var(--green-ink) }
 main { flex: 1; display: grid; grid-template-columns: clamp(345px, 27vw, 420px) 1fr; min-width: 0 }
-main > aside { background: white; padding: 20px clamp(16px, 1.5vw, 28px); border-right: 1px solid var(--border); min-width: 0; overflow-wrap: anywhere }
+main > aside { background: var(--surface); padding: 20px clamp(16px, 1.5vw, 28px); border-right: 1px solid var(--border); min-width: 0; overflow-wrap: anywhere }
 .overview strong, .metrics, .track .line, .player small { font: 600 11px/1.4 'Overpass Mono', monospace }
-.overview strong { color: var(--green); text-transform: uppercase; letter-spacing: 1.4px }
-h2 { font-size: 25px; letter-spacing: -.8px; line-height: 1.22; margin-block: 4px }
+.overview strong { color: var(--green-ink); text-transform: uppercase; letter-spacing: 1.4px }
+h2 { font-size: 23px; letter-spacing: -.8px; line-height: 1.22; margin-block: 4px }
 p, details { font-size: 13px; line-height: 1.42; color: var(--slate) }
-.decision { background: var(--green); border: 1px solid white; outline: 3px solid var(--green); border-radius: 7px; padding: 12px 14px; color: white; margin: 18px 3px }
+.decision { background: var(--decision-bg); border: 1px solid var(--surface); outline: 3px solid var(--decision-ring); border-radius: 7px; padding: 12px 14px; color: var(--decision-ink); margin: 18px 3px }
 .decision strong { font-size: 17px }
-.decision p { color: white; margin-top: 3px; line-height: 1.35 }
+.decision p { color: inherit; margin-top: 3px; line-height: 1.35 }
 .blocked { background: #602780; outline-color: #602780 }
 .choices { display: grid; gap: 10px; margin-block: 14px }
-.choice { padding: 12px 13px; border: 1px solid var(--border); border-radius: 9px; background: white; text-align: left; font-variant-numeric: tabular-nums; color: var(--slate); font-size: 13px }
-.choice[aria-pressed=true] { box-shadow: inset 0 0 0 1px currentColor; background: #f6fafb }
+.choice { padding: 12px 13px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); text-align: left; font-variant-numeric: tabular-nums; color: var(--slate); font-size: 13px }
+.choice[aria-pressed=true] { box-shadow: inset 0 0 0 1px currentColor; background: var(--raised) }
 .line { justify-content: space-between; gap: 8px }
-.choice .line:first-child { color: #142e37; margin-bottom: 3px; font-size: 16px }
+.choice .line:first-child { color: var(--ink); margin-bottom: 3px; font-size: 16px }
 .choice b i { width: 22px; height: 5px; border-radius: 6px; margin-right: 7px }
 .strip { display: flex; height: 6px; overflow: hidden; border-radius: 4px; margin: 9px 0 6px }
 .metrics span:last-child { flex: none }
@@ -54,16 +138,21 @@ details p { margin-top: 7px }
 summary { font-weight: 600 }
 .workspace { min-width: 0; display: flex; flex-direction: column }
 .map-frame { flex: 1; position: relative; min-height: 400px }
-.legend { position: absolute; left: 14px; top: 14px; background: white; border-radius: 7px; padding: 9px 12px; gap: 13px; font-size: 12px; font-weight: 600; box-shadow: 0 1px 5px #16363d30; pointer-events: none; flex-wrap: wrap; max-width: calc(100% - 72px) }
+.legend { position: absolute; left: 14px; top: 14px; background: var(--surface); border-radius: 7px; padding: 9px 12px; gap: 13px; font-size: 12px; font-weight: 600; box-shadow: 0 1px 5px var(--shadow); pointer-events: none; flex-wrap: wrap; max-width: calc(100% - 72px) }
 .legend span { gap: 5px }
 .legend i { width: 10px; height: 10px; border-radius: 50% }
-.timeline { background: white; padding: 16px 24px 18px; border-top: 1px solid var(--border) }
+.timeline { background: var(--surface); padding: 16px 24px 18px; border-top: 1px solid var(--border) }
 .timeline label { font-size: 14px; gap: 6px; cursor: pointer }
 .timeline input[type=checkbox] { width: 17px; height: 17px }
 .player { margin-top: 10px; gap: 18px }
 .player button { border-radius: 50%; flex: 0 0 42px; font-size: 16px }
 .track { flex: 1 }
-.track input { width: 100%; margin: 0; height: 24px; display: block }
+.track input { width: 100%; margin: 0; height: 24px; display: block; appearance: none; background: transparent }
+/* Drawn track: the browser's own turns bright white in dark mode. --p is the played share, set by Timeline. */
+.track input::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--green) calc(var(--p, 0) * 100%), var(--track) 0) }
+.track input::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--green) calc(var(--p, 0) * 100%), var(--track) 0) }
+.track input::-webkit-slider-thumb { appearance: none; width: 18px; height: 18px; margin-top: -6px; border-radius: 50%; background: var(--green); border: 3px solid var(--surface); box-shadow: 0 0 0 1px var(--green) }
+.track input::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: var(--green); border: 3px solid var(--surface); box-shadow: 0 0 0 1px var(--green) }
 .track .line, .player small { color: var(--slate) }
 output { text-align: right; min-width: 135px; font-variant-numeric: tabular-nums }
 .player small { display: block }
@@ -82,7 +171,7 @@ output { text-align: right; min-width: 135px; font-variant-numeric: tabular-nums
   .timeline { padding: 12px }
 }
 @media(max-width: 760px) {
-  header { height: 52px }
+  header { height: 52px; gap: 12px }
   header span { display: none }
   form { display: grid; gap: 10px; padding-block: 12px }
   fieldset { grid-template-columns: 1fr 1fr; gap: 10px }
@@ -108,19 +197,27 @@ output { text-align: right; min-width: 135px; font-variant-numeric: tabular-nums
 
 .place { position: relative }
 .suggestions { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; right: 0; margin: 0; padding: 4px;
-  list-style: none; background: white; border: 1px solid #b8c8cc; border-radius: 7px; box-shadow: 0 8px 24px rgb(20 46 55 / .16) }
-.suggestions li { padding: 8px 10px; border-radius: 5px; font-size: 14px; line-height: 1.3; font-weight: 400; color: #142e37; cursor: pointer }
-.suggestions li[aria-selected=true] { background: #e6f0ee }
+  list-style: none; background: var(--surface); border: 1px solid var(--field); border-radius: 7px; box-shadow: 0 8px 24px var(--shadow) }
+.suggestions li { padding: 8px 10px; border-radius: 5px; font-size: 14px; line-height: 1.3; font-weight: 400; color: var(--ink); cursor: pointer }
+.suggestions li[aria-selected=true] { background: var(--picked) }
 
 /* Motion. Few moves, all short: press feedback, the suggestion list, new results and the loading bar.
    Values follow the review-animations standards (strong ease-out, under 300 ms, transform/opacity only). */
 @media (hover: hover) and (pointer: fine) {
-  .submit:hover, .player button:hover { background: #004f43 }
-  .choice:hover { background: #eef6f6 }
-  .suggestions li:hover { background: #e6f0ee }
+  .submit:hover, .player button:hover { background: var(--green-hover) }
+  .theme:hover { background: rgb(255 255 255 / .1) }
+  .choice:hover { background: var(--hover) }
+  .suggestions li:hover { background: var(--picked) }
 }
-.submit, .player button, .choice, .swap { transition: transform 160ms var(--ease-out), background-color 150ms ease }
-.submit:active, .player button:active, .choice:active, .swap:active { transform: scale(0.97) }
+.submit, .player button, .choice, .swap, .theme { transition: transform 160ms var(--ease-out), background-color 150ms var(--ease-out) }
+/* Theme toggle: the two icons trade places with a short blur so the swap reads as one change. Transitions,
+   not keyframes, so a quick second click reverses from where it is. */
+.theme g { transform-box: fill-box; transform-origin: center; transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), filter 200ms var(--ease-out) }
+.theme[aria-pressed=true] .moon, .theme[aria-pressed=false] .sun { opacity: 0; transform: scale(.9); filter: blur(2px) }
+.switching *:not(.theme g) { transition: none !important }
+/* Theme switch: the old page holds still while the new one is revealed over it (App.tsx animates the reveal). */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal }
+.submit:active, .player button:active, .choice:active, .swap:active, .theme:active { transform: scale(0.97) }
 .suggestions { transform-origin: top center; transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out) }
 @starting-style { .suggestions { opacity: 0; transform: translateY(-4px) scale(0.98) } }
 /* A new plan's banner and cards arrive in reading order. One-shot on mount; `backwards` fill
@@ -136,9 +233,23 @@ output { text-align: right; min-width: 135px; font-variant-numeric: tabular-nums
   animation: scan 1.2s linear infinite }
 @keyframes scan { from { transform: translateX(-100%) } to { transform: translateX(340%) } }
 @media (prefers-reduced-motion: reduce) {
-  .submit:active, .player button:active, .choice:active, .swap:active { transform: none }
+  .submit:active, .player button:active, .choice:active, .swap:active, .theme:active { transform: none }
   @starting-style { .suggestions { transform: none } }
   .decision, .choices > * { animation-name: fade }
+  .theme g { transition-property: opacity }
+  .theme[aria-pressed=true] .moon, .theme[aria-pressed=false] .sun { transform: none; filter: none }
   @keyframes fade { from { opacity: 0 } }
   .loading::after { animation: none; width: 100%; opacity: .35 }
+}
+
+/* Touch: every control at least 44px tall, so a thumb lands on what it aims at. */
+@media (max-width: 760px), (pointer: coarse) {
+  form input, select, .submit, .swap { height: 44px }
+  input[type=datetime-local] { line-height: 42px }
+  .swap { min-width: 44px }
+  .theme { width: 44px; height: 44px }
+  .player button { flex-basis: 44px; height: 44px }
+  .track input { height: 44px }
+  .timeline label { min-height: 44px }
+  summary { padding-block: 13px }  /* padding, not flex: flex would drop the disclosure triangle */
 }

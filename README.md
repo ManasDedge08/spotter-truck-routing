@@ -58,11 +58,12 @@ Each stretch takes the worse rating of its endpoints. Average risk is the sum of
 ## Implementation and limits
 
 - React and TypeScript render the comparison. MapLibre draws route lines and checkpoints from GeoJSON. A canvas raster shades weather intensity by risk. Each plan includes 49 frames of forecast data for up to 160 corridor cells. Time changes reuse this data without a new forecast request.
+- **Light and dark themes.** The page follows the system setting until the header button picks one, and remembers that choice. Colours are CSS variables in `index.css`; the map reads the same variables, swaps to a dark basemap tinted to the page, lifts the route colours so they read on dark, and fades calm weather so storms stand out.
 - **Who fetches what.** The free geocoders and Open-Meteo limit requests per IP address, and Render's free tier shares outgoing IPs with other apps, so from the server they refused us. The visitor's browser therefore looks up places and forecasts, and Django does everything else:
   1. The browser geocodes origin and destination and posts the coordinates to `/api/plan`.
   2. Django finds the routes, picks the forecast locations and answers with the exact Open-Meteo URLs to fetch.
   3. The browser fetches them and posts the trip again with the raw responses. Django validates units, times and every value, then samples, scores and ranks. Routes are cached for 30 minutes, so the second request does not route again. The token names the forecast locations, so forecasts are never applied to a different set of places.
-- Nearby points share forecast cells, starting at 0.05° and coarsening up to 1° to stay within 150 locations per plan. This trades local precision for coverage on long trips. This trades local precision for coverage on long trips. Provider quotas and forecast horizon can still limit results.
+- Nearby points share forecast cells, starting at 0.05° and coarsening up to 1° to stay within 150 locations per plan. This trades local precision for coverage on long trips. Provider quotas and forecast horizon can still limit results.
 - Trips beyond the public truck server's 1,495 km straight-line cutoff use **OSRM car routing** and display a warning. These alternatives do not check truck restrictions. ETAs exclude stops, legal driving breaks and real-time traffic. This is a comparison tool, not turn-by-turn navigation or a dispatch clearance.
 - Live searches send locations to external providers. The labeled example uses illustrative paths and a simulated storm through the same planner. It never replaces a live API result.
 

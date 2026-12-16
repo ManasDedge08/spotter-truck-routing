@@ -10,9 +10,8 @@ export const RISK_COLORS: Record<RiskName, string> = {
   'No Travel': '#5B2A86',
 }
 
-// Distinct line colours for the three routes; risk colours stay reserved for risk.
-// Route lines avoid every risk hue, so a line is never read as a risk level.
-export const ROUTE_COLORS = ['#006457', '#2866ca', '#5b6472']
+// Route line colours live in index.css (--route-0..2) so they follow the light or dark theme.
+export const routeColor = (id: number) => `var(--route-${id})`
 
 export function duration(seconds: number): string {
   const h = Math.floor(Math.round(seconds / 60) / 60)

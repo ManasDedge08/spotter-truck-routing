@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { LngLatBounds, Map, Marker, MercatorCoordinate, NavigationControl, setWorkerUrl } from 'maplibre-gl'
 import type { GeoJSONSource, ImageSource, StyleSpecification } from 'maplibre-gl'
 import type { FeatureCollection } from 'geojson'
 import type { Plan, PlannedRoute } from './api'
-import { duration, miles, RISK_COLORS, RISK_LEVELS, ROUTE_COLORS, when } from './format'
+import { duration, miles, RISK_COLORS, RISK_LEVELS, routeColor, when } from './format'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import './TripMap.css'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
@@ -17,36 +17,60 @@ interface Props {
   onSelect: (id: number) => void
   hour: number
   heat: boolean
+  dark: boolean
 }
 
+/** A theme colour from index.css. MapLibre paints with real colours, not CSS variables. */
+const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+
 const empty: FeatureCollection = { type: 'FeatureCollection', features: [] }
-const style: StyleSpecification = {
-  version: 8,
-  sources: {
-    weather: { type: 'image', coordinates: [[-1, 1], [1, 1], [1, -1], [-1, -1]] },
-    trip: { type: 'geojson', data: empty },
-  },
-  layers: [
-    { id: 'weather', type: 'raster', source: 'weather', paint: { 'raster-opacity': 0.58, 'raster-fade-duration': 0 } },
-    {
-      id: 'outline', type: 'line', source: 'trip', filter: ['==', '$type', 'LineString'],
-      paint: { 'line-width': 9, 'line-color': 'white' },
+/** Our layers on top of the basemap, coloured for the current theme. */
+function overlay(): StyleSpecification {
+  return {
+    version: 8,
+    sources: {
+      weather: { type: 'image', coordinates: [[-1, 1], [1, 1], [1, -1], [-1, -1]] },
+      trip: { type: 'geojson', data: empty },
     },
-    {
-      id: 'routes', type: 'line', source: 'trip', filter: ['==', '$type', 'LineString'],
-      layout: { 'line-cap': 'round', 'line-join': 'round', 'line-sort-key': ['get', 'order'] },
-      paint: { 'line-width': ['case', ['==', ['get', 'order'], 1], 6, 4], 'line-color': ['get', 'color'] },
-    },
-    {
-      id: 'stops', type: 'circle', source: 'trip', filter: ['==', '$type', 'Point'],
-      layout: { 'circle-sort-key': ['get', 'order'] },
-      paint: {
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, ['+', 1, ['get', 'order']], 8, ['+', 3, ['*', 2, ['get', 'order']]], 12, 7],
-        'circle-color': ['get', 'color'], 'circle-stroke-color': '#fff',
-        'circle-stroke-width': ['case', ['==', ['get', 'order'], 1], 1.5, 0.8],
+    layers: [
+      { id: 'weather', type: 'raster', source: 'weather', paint: { 'raster-opacity': Number(css('--heat-opacity')), 'raster-fade-duration': 0 } },
+      {
+        id: 'outline', type: 'line', source: 'trip', filter: ['==', '$type', 'LineString'],
+        paint: { 'line-width': 9, 'line-color': css('--casing') },
       },
-    },
-  ],
+      {
+        id: 'routes', type: 'line', source: 'trip', filter: ['==', '$type', 'LineString'],
+        layout: { 'line-cap': 'round', 'line-join': 'round', 'line-sort-key': ['get', 'order'] },
+        // Colour by route id in the style, not the data, so a theme switch recolours lines in the same frame.
+        paint: { 'line-width': ['case', ['==', ['get', 'order'], 1], 6, 4], 'line-color': ['match', ['get', 'id'], 0, css('--route-0'), 1, css('--route-1'), css('--route-2')] },
+      },
+      {
+        id: 'stops', type: 'circle', source: 'trip', filter: ['==', '$type', 'Point'],
+        layout: { 'circle-sort-key': ['get', 'order'] },
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, ['+', 1, ['get', 'order']], 8, ['+', 3, ['*', 2, ['get', 'order']]], 12, 7],
+          'circle-color': ['get', 'color'], 'circle-stroke-color': css('--casing'),
+          'circle-stroke-width': ['case', ['==', ['get', 'order'], 1], 1.5, 0.8],
+        },
+      },
+    ],
+  }
+}
+
+/** Tint the dark basemap's land and water to the page palette, so map and panels read as one surface. */
+function tint(layers: StyleSpecification['layers']): StyleSpecification['layers'] {
+  const land = css('--map-land'), water = css('--map-water')
+  if (!land) return layers
+  const fill = css('--map-fill') || land, road = css('--map-road'), border = css('--map-boundary')
+  const label = css('--map-label'), halo = css('--map-halo')
+  return layers.map(layer => {
+    if (layer.type === 'background') return { ...layer, paint: { ...layer.paint, 'background-color': land } }
+    if (layer.type === 'fill') return { ...layer, paint: { ...layer.paint, 'fill-color': layer.id === 'water' ? water : fill } }
+    if (layer.type === 'line' && road && /highway|road|railway|aeroway/.test(layer.id)) return { ...layer, paint: { ...layer.paint, 'line-color': road } }
+    if (layer.type === 'line' && border && layer.id.startsWith('boundary')) return { ...layer, paint: { ...layer.paint, 'line-color': border } }
+    if (layer.type === 'symbol' && label) return { ...layer, paint: { ...layer.paint, 'text-color': label, 'text-halo-color': halo } }
+    return layer
+  })
 }
 
 function features(plan: Plan, selected: number): FeatureCollection {
@@ -55,7 +79,7 @@ function features(plan: Plan, selected: number): FeatureCollection {
     const order = Number(id === selected)
     data.features.push({
       type: 'Feature', geometry: { type: 'LineString', coordinates: geometry },
-      properties: { id, order, color: ROUTE_COLORS[id] },
+      properties: { id, order },
     })
     checkpoints.forEach(({ lon, lat, risk }, index) => data.features.push({
       type: 'Feature', geometry: { type: 'Point', coordinates: [lon, lat] },
@@ -69,6 +93,7 @@ function features(plan: Plan, selected: number): FeatureCollection {
 function paintWeather(map: Map, { points, step_deg }: Plan['heatmap'], hour: number) {
   if (!points.length) return
   const radius = 18
+  const calm = Number(css('--heat-calm')), lowCap = Number(css('--heat-low') || 1)
   const scale = 360 * radius / (1.4 * step_deg)
   const cells = points.map(p => ({
     ...MercatorCoordinate.fromLngLat([p.lon, p.lat]), level: p.risk[hour], score: p.score[hour],
@@ -87,7 +112,8 @@ function paintWeather(map: Map, { points, step_deg }: Plan['heatmap'], hour: num
     glow.addColorStop(0, color)
     glow.addColorStop(0.42, color + 'cc')
     glow.addColorStop(1, color + '00')
-    ctx.globalAlpha = Math.min(1, 0.48 + cell.score * 0.25)
+    // Low-risk cells can be capped so calm weather stays a faint wash and storms carry the colour.
+    ctx.globalAlpha = Math.min(cell.level ? 1 : lowCap, calm + cell.score * 0.25)
     ctx.fillStyle = glow
     ctx.fillRect(x - radius, y - radius, 2 * radius, 2 * radius)
   }
@@ -95,6 +121,15 @@ function paintWeather(map: Map, { points, step_deg }: Plan['heatmap'], hour: num
   map.getSource<ImageSource>('weather')!.updateImage({
     image, coordinates: [corner(left, top), corner(right, top), corner(right, bottom), corner(left, bottom)],
   })
+}
+
+// Both basemaps are fetched once and kept, so a theme switch restyles the map in the same frame as the page.
+const basemaps: Record<string, Promise<StyleSpecification>> = {}
+function basemap(name: 'dark' | 'positron', signal: AbortSignal): Promise<StyleSpecification> {
+  basemaps[name] ??= fetch(`https://tiles.openfreemap.org/styles/${name}`, { signal: AbortSignal.timeout(5000) })
+    .then(res => { if (!res.ok) throw new Error('Basemap unavailable'); return res.json() })
+  basemaps[name].catch(() => delete basemaps[name])  // a failure is retried next time
+  return Promise.race([basemaps[name], new Promise<never>((_, reject) => signal.addEventListener('abort', reject))])
 }
 
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -118,9 +153,11 @@ function pin(className: string, label: string) {
   return element
 }
 
-export default function TripMap({ plan, selected, onSelect, hour, heat }: Props) {
+export default function TripMap({ plan, selected, onSelect, hour, heat, dark }: Props) {
   const container = useRef<HTMLDivElement>(null)
+  const instance = useRef<Map>(null)
   const [map, setMap] = useState<Map>()
+  const [styled, setStyled] = useState(0)  // bumps each time a basemap finishes loading
   const fitted = useRef(false)
   const [failed, setFailed] = useState(false)
   const [offline, setOffline] = useState(false)
@@ -130,10 +167,11 @@ export default function TripMap({ plan, selected, onSelect, hour, heat }: Props)
   const stop = route?.checkpoints[index]
   const position = route?.positions[hour]
 
-  useEffect(() => {
-    let instance: Map
+  // Layout effects (create, then restyle) so a theme switch reaches the map in the same frame as the page.
+  useLayoutEffect(() => {
+    let created: Map
     try {
-      instance = new Map({
+      created = new Map({
         container: container.current!, center: [-98, 39], zoom: 3.5,
         renderWorldCopies: false, dragRotate: false, maxPitch: 0,
       })
@@ -141,34 +179,51 @@ export default function TripMap({ plan, selected, onSelect, hour, heat }: Props)
       const frame = requestAnimationFrame(() => setFailed(true))
       return () => cancelAnimationFrame(frame)
     }
-    instance.addControl(new NavigationControl({ showCompass: false }))
-    instance.once('style.load', () => setMap(instance))
+    created.addControl(new NavigationControl({ showCompass: false }))
+    created.once('style.load', () => setMap(created))
+    created.on('style.load', () => setStyled(n => n + 1))
+    instance.current = created
+    return () => { instance.current = null; created.remove() }
+  }, [])
+
+  // Load the basemap for the theme. A new style drops our sources, so the effects below
+  // depend on `styled` and repaint routes and weather once it has loaded.
+  useLayoutEffect(() => {
+    const map = instance.current
+    if (!map) return
     const controller = new AbortController()
     // Keep route and forecast layers usable if the basemap service is down.
-    async function loadStyle() {
+    async function loadStyle(map: Map) {
       try {
-        const res = await fetch('https://tiles.openfreemap.org/styles/positron', {
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
-        })
-        if (!res.ok) throw new Error('Basemap unavailable')
-        const base: StyleSpecification = await res.json()
-        if (!controller.signal.aborted) instance.setStyle({
-          ...base, sources: { ...base.sources, ...style.sources }, layers: [...base.layers, ...style.layers],
+        const base = await basemap(dark ? 'dark' : 'positron', controller.signal)
+        if (controller.signal.aborted) return
+        void basemap(dark ? 'positron' : 'dark', controller.signal).catch(() => {})  // warm the other theme
+        const ours = overlay()
+        setOffline(false)
+        map.setStyle({
+          ...base, sources: { ...base.sources, ...ours.sources }, layers: [...tint(base.layers), ...ours.layers],
+          transition: { duration: 0, delay: 0 },  // MapLibre fades paint over 300 ms by default; the page snaps, so the map does too
+        }, {
+          // Restyle in place on a theme change: loaded tiles and our route and weather data stay, so the
+          // map changes colour in one frame instead of blanking while the new basemap loads.
+          transformStyle: (previous, next) => previous?.sources.trip
+            ? { ...next, sources: { ...next.sources, trip: previous.sources.trip, weather: previous.sources.weather } }
+            : next,
         })
       } catch {
         if (controller.signal.aborted) return
         setOffline(true)
-        instance.setStyle(style)
+        map.setStyle(overlay(), { diff: false })
       }
     }
-    void loadStyle()
-    return () => { controller.abort(); instance.remove() }
-  }, [])
+    void loadStyle(map)
+    return () => controller.abort()
+  }, [dark])
 
   useEffect(() => {
-    if (!map) return
+    if (!map || !styled) return
     void map.getSource<GeoJSONSource>('trip')!.setData(plan ? features(plan, selected) : empty)
-  }, [map, plan, selected])
+  }, [map, styled, plan, selected])
 
   useEffect(() => {
     if (!map || !plan) return
@@ -184,14 +239,14 @@ export default function TripMap({ plan, selected, onSelect, hour, heat }: Props)
   }, [map, plan])
 
   useEffect(() => {
-    if (!map) return
+    if (!map || !styled) return
     const visible = heat && !!plan?.heatmap.points.length
     const visibility = visible ? 'visible' : 'none'
     if (map.getLayoutProperty('weather', 'visibility') !== visibility) {
       map.setLayoutProperty('weather', 'visibility', visibility)
     }
     if (visible) paintWeather(map, plan.heatmap, hour)
-  }, [map, plan, hour, heat])
+  }, [map, styled, plan, hour, heat, dark])
 
   useEffect(() => {
     if (!map || !position) return
@@ -201,7 +256,7 @@ export default function TripMap({ plan, selected, onSelect, hour, heat }: Props)
   }, [map, position])
 
   useEffect(() => {
-    if (!map || !plan) return
+    if (!map || !styled || !plan) return
     const click = map.on('click', ({ point: { x, y } }) => {
       const hits = map.queryRenderedFeatures([[x - 6, y - 6], [x + 6, y + 6]], { layers: ['stops', 'routes'] })
       const hit = hits[0]?.properties
@@ -212,7 +267,7 @@ export default function TripMap({ plan, selected, onSelect, hour, heat }: Props)
     const enter = map.on('mouseenter', ['stops', 'routes'], () => { map.getCanvas().style.cursor = 'pointer' })
     const leave = map.on('mouseleave', ['stops', 'routes'], () => { map.getCanvas().style.cursor = '' })
     return () => { click.unsubscribe(); enter.unsubscribe(); leave.unsubscribe() }
-  }, [map, plan, onSelect])
+  }, [map, styled, plan, onSelect])
 
   useEffect(() => {
     if (!map || !stop) return
@@ -251,7 +306,7 @@ export default function TripMap({ plan, selected, onSelect, hour, heat }: Props)
           onClick={() => setFocus({ route, index: index - 1 })}>‹</button>
         <button type="button" title="Inspect checkpoints" aria-expanded={!!stop}
           onClick={() => setFocus(stop ? undefined : { route, index: 0 })}>
-          <b style={{ color: ROUTE_COLORS[selected] }}>{route.name}</b>
+          <b style={{ color: routeColor(selected) }}>{route.name}</b>
           <span className="sep" aria-hidden="true">·</span>{stop ? `${index + 1} / ${route.checkpoints.length}` : duration(route.duration_s)}
         </button>
         <button type="button" disabled={index === route.checkpoints.length - 1} aria-label="Next checkpoint"
