@@ -97,11 +97,17 @@ function paintWeather(map: Map, { points, step_deg }: Plan['heatmap'], hour: num
   })
 }
 
-function fit(map: Map, plan: Plan) {
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches
+
+/** Frame every route. `ms` > 0 glides the camera so the move from the last trip stays legible. */
+function fit(map: Map, plan: Plan, ms = 0) {
   const bounds = new LngLatBounds()
   for (const route of plan.routes) for (const p of route.geometry) bounds.extend(p)
   const side = Math.min(80, map.getContainer().clientWidth * 0.18)
-  map.fitBounds(bounds, { padding: { top: 92, right: side, bottom: 82, left: side }, maxZoom: 13, duration: 0 })
+  map.fitBounds(bounds, {
+    padding: { top: 92, right: side, bottom: 82, left: side }, maxZoom: 13,
+    duration: reducedMotion() ? 0 : ms, easing: t => 1 - Math.pow(1 - t, 3),
+  })
 }
 
 function pin(className: string, label: string) {
@@ -115,6 +121,7 @@ function pin(className: string, label: string) {
 export default function TripMap({ plan, selected, onSelect, hour, heat }: Props) {
   const container = useRef<HTMLDivElement>(null)
   const [map, setMap] = useState<Map>()
+  const fitted = useRef(false)
   const [failed, setFailed] = useState(false)
   const [offline, setOffline] = useState(false)
   const [focus, setFocus] = useState<{ route: PlannedRoute, index: number }>()
@@ -165,7 +172,8 @@ export default function TripMap({ plan, selected, onSelect, hour, heat }: Props)
 
   useEffect(() => {
     if (!map || !plan) return
-    fit(map, plan)
+    fit(map, plan, fitted.current ? 600 : 0)  // first trip appears in place; later trips glide
+    fitted.current = true
     const markers = [plan.origin, plan.destination].map((place, i) => {
       const element = pin('trip-label', place.label)
       element.textContent = (i ? 'To ' : 'From ') + place.label.split(',')[0]
@@ -213,7 +221,7 @@ export default function TripMap({ plan, selected, onSelect, hour, heat }: Props)
     const point = map.project([stop.lon, stop.lat])
     const { clientWidth, clientHeight } = map.getContainer()
     if (point.x < 18 || point.x > clientWidth - 18 || point.y < 48 || point.y > clientHeight - 158) {
-      map.easeTo({ center: [stop.lon, stop.lat], offset: [0, -45], duration: 220 })
+      map.easeTo({ center: [stop.lon, stop.lat], offset: [0, -45], duration: reducedMotion() ? 0 : 220 })
     }
     return () => { marker.remove() }
   }, [map, stop])
@@ -225,17 +233,17 @@ export default function TripMap({ plan, selected, onSelect, hour, heat }: Props)
     {failed && <span className="trip-notice" role="status">Enable WebGL to use the map.</span>}
     {offline && <span className="trip-notice" role="status">Street tiles unavailable</span>}
     {map && plan && <button type="button" className="trip-fit" aria-label="Fit all routes"
-      title="Fit all routes" onClick={() => { setFocus(undefined); fit(map, plan) }}>
+      title="Fit all routes" onClick={() => { setFocus(undefined); fit(map, plan, 400) }}>
       <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
         <path d="M2 8V2h6m4 0h6v6m0 4v6h-6m-4 0H2v-6" />
       </svg>
     </button>}
     {route && <div role="group" className="trip-stops" aria-label="Checkpoint details">
       {stop && <div className="trip-info" aria-live="polite">
-        <strong><span style={{ background: RISK_COLORS[stop.risk] }} />{stop.risk} · {miles(stop.mile)}</strong>
+        <strong><span style={{ background: RISK_COLORS[stop.risk] }} />{stop.risk}<span className="sep" aria-hidden="true">·</span>{miles(stop.mile)}</strong>
         <button type="button" aria-label="Close details" onClick={() => setFocus(undefined)}>×</button>
-        <div>ETA {when(stop.eta)} · Wind {stop.wind_mph} mph</div>
-        <div>Rain {stop.rain_in_hr} · Snow {stop.snow_in_hr} in/hr</div>
+        <div>ETA {when(stop.eta)}<span className="sep" aria-hidden="true">·</span>Wind {stop.wind_mph} mph</div>
+        <div>Rain {stop.rain_in_hr}<span className="sep" aria-hidden="true">·</span>Snow {stop.snow_in_hr} in/hr</div>
         {stop.reasons.map(reason => <div key={reason}>{reason}</div>)}
       </div>}
       <div className="trip-switch">
@@ -244,7 +252,7 @@ export default function TripMap({ plan, selected, onSelect, hour, heat }: Props)
         <button type="button" title="Inspect checkpoints" aria-expanded={!!stop}
           onClick={() => setFocus(stop ? undefined : { route, index: 0 })}>
           <b style={{ color: ROUTE_COLORS[selected] }}>{route.name}</b>
-          {stop ? ` · ${index + 1} / ${route.checkpoints.length}` : ` · ${duration(route.duration_s)}`}
+          <span className="sep" aria-hidden="true">·</span>{stop ? `${index + 1} / ${route.checkpoints.length}` : duration(route.duration_s)}
         </button>
         <button type="button" disabled={index === route.checkpoints.length - 1} aria-label="Next checkpoint"
           onClick={() => setFocus({ route, index: index + 1 })}>›</button>

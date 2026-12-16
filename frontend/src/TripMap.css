@@ -29,7 +29,7 @@
   padding: 0;
 }
 .trip-fit { position: absolute; top: 90px; right: 10px }
-.trip-map button:enabled:hover { background-color: #eef5f5 }
+@media (hover: hover) and (pointer: fine) { .trip-map button:enabled:hover { background-color: #eef5f5 } }
 .trip-map button:focus-visible { outline: 3px solid #2866ca; outline-offset: -3px }
 .trip-notice {
   position: absolute;

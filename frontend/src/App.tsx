@@ -5,6 +5,7 @@ import { localInputToIso, toLocalInput, RISK_LEVELS, RISK_COLORS, when } from '.
 import RouteList from './RouteList'
 import TripMap from './TripMap'
 import Timeline from './Timeline'
+import PlaceInput from './PlaceInput'
 
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
 const ahead = (hours: number) => toLocalInput(new Date(Date.now() + hours * 3600000))
@@ -30,14 +31,14 @@ function TripForm({ busy, submit, cancel }: {
   return <form onSubmit={handleSubmit}>
     <fieldset disabled={busy}>
       <div className="places">
-        <label>Origin<input value={origin} onChange={e => setOrigin(e.target.value)} required maxLength={160} placeholder="City or lat, lon" /></label>
+        <PlaceInput label="Origin" value={origin} onChange={setOrigin} />
         <button type="button" className="swap" aria-label="Swap origin and destination" onClick={() => {
           setOrigin(destination)
           setDestination(origin)
         }}>⇄</button>
-        <label>Destination<input value={destination} onChange={e => setDestination(e.target.value)} required maxLength={160} placeholder="City or lat, lon" /></label>
+        <PlaceInput label="Destination" value={destination} onChange={setDestination} />
       </div>
-      <label>Departure · local time<input type="datetime-local" value={departure} onChange={e => setDeparture(e.target.value)}
+      <label>Departure<span className="sep" aria-hidden="true">·</span>local time<input type="datetime-local" value={departure} onChange={e => setDeparture(e.target.value)}
         min={ahead(0)} max={ahead(168)} required /></label>
       <label>Load (lb)<input name="load" type="number" min="0" max="120000" defaultValue="42000" required /></label>
       <label>Checkpoints<select name="interval" defaultValue="25">
@@ -112,9 +113,9 @@ export default function App() {
             <h2 title={plan.origin.label + ' to ' + plan.destination.label}>
               {plan.origin.label.split(',')[0]} → {plan.destination.label.split(',')[0]}
             </h2>
-            <p>{when(plan.departure)} · {plan.load_lb.toLocaleString()} lb · Every {plan.interval_mi} mi</p>
+            <p>{when(plan.departure)}<span className="sep" aria-hidden="true">·</span>{plan.load_lb.toLocaleString()} lb<span className="sep" aria-hidden="true">·</span>Every {plan.interval_mi} mi</p>
           </div>
-          <RouteList plan={plan} selected={selected} onSelect={setSelected} />
+          <RouteList key={plan.departure + plan.origin.label + plan.destination.label} plan={plan} selected={selected} onSelect={setSelected} />
         </> : <p role="status">{error ? 'Enter a trip above to compare routes.' : 'Loading example trip…'}</p>}
       </aside>
       <section className="workspace" aria-label="Route map and forecast">

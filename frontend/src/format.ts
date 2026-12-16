@@ -11,7 +11,8 @@ export const RISK_COLORS: Record<RiskName, string> = {
 }
 
 // Distinct line colours for the three routes; risk colours stay reserved for risk.
-export const ROUTE_COLORS = ['#006457', '#2866ca', '#8454ad']
+// Route lines avoid every risk hue, so a line is never read as a risk level.
+export const ROUTE_COLORS = ['#006457', '#2866ca', '#5b6472']
 
 export function duration(seconds: number): string {
   const h = Math.floor(Math.round(seconds / 60) / 60)

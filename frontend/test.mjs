@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { duration, localInputToIso, toLocalInput } from './src/format.ts'
-import { planTrip } from './src/api.ts'
+import { geocode, planTrip, suggestPlaces } from './src/api.ts'
 
 test('minute rounding carries into hours', () => {
   assert.equal(duration(3599), '1 h 00 min')
@@ -44,4 +44,14 @@ test('browser fetches the forecasts the server asks for, then sends them back', 
 test('server cannot point the browser at other hosts', async t => {
   t.mock.method(globalThis, 'fetch', async () => Response.json({weather_urls: ['https://evil.example/x']}))
   await assert.rejects(planTrip(trip, new AbortController().signal), /Unexpected forecast address/)
+})
+
+test('a picked suggestion is reused without a second place lookup', async t => {
+  const feature = {geometry: {coordinates: [-104.99, 39.74]}, properties: {name: 'Denver', state: 'Colorado', country: 'United States'}}
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({features: [feature, feature]}))
+  const signal = new AbortController().signal
+  const found = await suggestPlaces('denv', signal)
+  assert.deepEqual(found.map(p => p.label), ['Denver, Colorado, United States'])
+  assert.deepEqual(await geocode('Denver, Colorado, United States', signal), found[0])
+  assert.equal(fetch.mock.callCount(), 1)
 })

@@ -83,14 +83,31 @@ async function nominatim(q: string, signal: AbortSignal): Promise<Place | null> 
   return hits[0] ? { lat: Number(hits[0].lat), lon: Number(hits[0].lon), label: hits[0].display_name } : null
 }
 
-async function photon(q: string, signal: AbortSignal): Promise<Place | null> {
-  const data = await getJson(`https://photon.komoot.io/api/?limit=1&q=${encodeURIComponent(q)}`, signal) as
-    { features: { geometry: { coordinates: [number, number] }; properties: Record<string, string | undefined> }[] }
-  const hit = data.features[0]
-  if (!hit) return null
+type PhotonFeature = { geometry: { coordinates: [number, number] }; properties: Record<string, string | undefined> }
+
+function fromPhoton(hit: PhotonFeature): Place {
   const { name, state, country } = hit.properties
   const label = [...new Set([name, state, country].filter(Boolean))].join(', ')
   return { lat: hit.geometry.coordinates[1], lon: hit.geometry.coordinates[0], label }
+}
+
+async function photon(q: string, signal: AbortSignal): Promise<Place | null> {
+  const data = await getJson(`https://photon.komoot.io/api/?limit=1&q=${encodeURIComponent(q)}`, signal) as
+    { features: PhotonFeature[] }
+  return data.features[0] ? fromPhoton(data.features[0]) : null
+}
+
+/** Cities and towns matching partly typed text, biased towards the middle of the US. */
+export async function suggestPlaces(q: string, signal: AbortSignal): Promise<Place[]> {
+  const data = await getJson('https://photon.komoot.io/api/?limit=6&lang=en&lat=39.8&lon=-98.6' +
+    `&osm_tag=place:city&osm_tag=place:town&q=${encodeURIComponent(q)}`, signal) as { features: PhotonFeature[] }
+  // US results first: the risk rules and units are for US trucking.
+  const features = [...data.features].sort((a, b) =>
+    Number(b.properties.countrycode === 'US') - Number(a.properties.countrycode === 'US'))
+  const found = [...new Map(features.map(fromPhoton).map(p => [p.label, p])).values()]
+  // Picking a suggestion then needs no second lookup.
+  for (const place of found) places.set(place.label.toLowerCase(), place)
+  return found
 }
 
 /** Place name or "lat, lon" to coordinates, looked up from the visitor's browser. */
