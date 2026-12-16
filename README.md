@@ -4,6 +4,8 @@ Compare three truck routes by the weather expected **when the truck reaches each
 
 ## Try it
 
+Live at **https://roadwise-truck-routing.onrender.com**. It runs on Render's free tier, which sleeps when idle, so the first load after a quiet spell can take up to a minute.
+
 The first view is a **simulated** Chicago–Denver trip. The fastest route crosses 75 miles of Severe conditions. The recommended alternative takes about two hours longer and avoids those miles. Select Route A and click a red checkpoint to see how a 42,000 lb load changes the wind rating.
 
 1. Enter two places or decimal latitude/longitude pairs, a local departure time, cargo weight and sampling interval. **Plan trip** requests live data. A failed request leaves the previous result labeled and visible.
@@ -71,6 +73,6 @@ Each stretch takes the worse rating of its endpoints. Average risk is the sum of
 
 `POST /api/plan` accepts JSON with `origin` and `destination` as `{lat, lon, label}`, `departure` (ISO 8601 with offset, up to seven days ahead), `load_lb` (0–120,000) and `interval_mi` (10, 25 or 50). Without `forecasts` it returns `{"weather_urls": [...], "weather_token": "..."}`; with `forecasts` (the Open-Meteo responses, in the same order) and the same `weather_token` it returns routes, a recommendation and the hourly grid. Invalid requests return 400. Provider failures return 502. `GET /api/example` returns the simulation. `GET /api/health` checks readiness without calling providers.
 
-[render.yaml](render.yaml) defines one free web service. Gunicorn runs one worker with four threads so geocoding and cache state are shared. WhiteNoise serves the built React app. For other hosts set `DJANGO_DEBUG=0`, a private `DJANGO_SECRET_KEY` and comma-separated `DJANGO_ALLOWED_HOSTS`. Provider endpoints are configurable in [settings.py](backend/config/settings.py).
+[render.yaml](render.yaml) defines one free web service. Gunicorn runs one worker with four threads so the route cache is shared. WhiteNoise serves the built React app. For other hosts set `DJANGO_DEBUG=0`, a private `DJANGO_SECRET_KEY` and comma-separated `DJANGO_ALLOWED_HOSTS`. Provider endpoints are configurable in [settings.py](backend/config/settings.py).
 
 Data and services come from [OpenStreetMap](https://www.openstreetmap.org/copyright), [Nominatim](https://nominatim.org/), [Photon](https://photon.komoot.io/), [Valhalla](https://valhalla.github.io/valhalla/), [OSRM](https://project-osrm.org/), [Open-Meteo](https://open-meteo.com/), [OpenFreeMap](https://openfreemap.org/) and [OpenMapTiles](https://openmaptiles.org/).
