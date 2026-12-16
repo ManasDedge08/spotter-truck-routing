@@ -98,6 +98,14 @@ class RankingTests(SimpleTestCase):
         self.assertIn("Severe", risk.explain(best, [other]))
         self.assertIn("faster", risk.explain(route("Route A", hours=9), [route("Route B", hours=10)]))
 
+    def test_explanation_names_a_faster_route_that_lost_on_weather(self):
+        fast = route("Route A", hours=8)
+        fast["summary"]["miles_by_level"] = {"Low": 400, "Moderate": 50, "High": 0, "Severe": 0, "No Travel": 0}
+        fast["summary"]["avg_risk"] = 0.1
+        decision = risk.explain(route("Route B", hours=10), [fast, route("Route C", hours=11)])
+        self.assertIn("Route B and Route C have equal weather risk, and Route B is 1 h 00 min faster.", decision)
+        self.assertIn("Route A is 2 h 00 min faster but crosses 50 mi of Moderate.", decision)
+
     def test_equal_routes_dont_claim_a_time_saving(self):
         self.assertIn("tie", risk.explain(route("A"), [route("B")]))
 

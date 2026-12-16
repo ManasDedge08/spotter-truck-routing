@@ -136,8 +136,24 @@ def rank_key(summary: dict) -> tuple:
     )
 
 
+def _duration(seconds: float) -> str:
+    if seconds < 60:
+        return "under 1 min"
+    minutes = round(seconds / 60)
+    return f"{minutes} min" if minutes < 60 else f"{minutes // 60} h {minutes % 60:02d} min"
+
+
+def _worst_weather(summary: dict) -> str:
+    by_level = summary.get("miles_by_level") or {
+        "No Travel": summary["no_travel_miles"], "Severe": summary["severe_miles"], "High": summary["high_miles"]}
+    for name in reversed(LEVEL_NAMES[1:]):
+        if by_level.get(name, 0) > 0:
+            return f"crosses {by_level[name]:g} mi of {name}"
+    return "has higher average risk"
+
+
 def explain(best: dict, others: list[dict]) -> str:
-    """One sentence on why the winner won, comparing against the runner-up."""
+    """Why the winner won against the runner-up, plus the trade-off when a faster route lost on weather."""
     s = best["summary"]
     if s["no_travel_miles"] > 0:
         return (
@@ -146,8 +162,16 @@ def explain(best: dict, others: list[dict]) -> str:
         )
     if not others:
         return f"{best['name']} is the only route found."
-    next_route = min(others, key=lambda r: rank_key(r["summary"]))
-    runner = next_route["summary"]
+    reason = _reason(best, min(others, key=lambda r: rank_key(r["summary"])))
+    fastest = min(others, key=lambda r: r["summary"]["duration_s"])
+    saved = s["duration_s"] - fastest["summary"]["duration_s"]
+    if saved > 0:
+        reason += f" {fastest['name']} is {_duration(saved)} faster but {_worst_weather(fastest['summary'])}."
+    return reason
+
+
+def _reason(best: dict, next_route: dict) -> str:
+    s, runner = best["summary"], next_route["summary"]
     for key, label in (
         ("no_travel_miles", "No Travel"),
         ("severe_miles", "Severe"),
@@ -163,8 +187,7 @@ def explain(best: dict, others: list[dict]) -> str:
             f"{best['name']} and {next_route['name']} tie on Severe and High miles. "
             f"{best['name']} has lower average risk."
         )
-    minutes = (runner["duration_s"] - s["duration_s"]) / 60
-    if minutes == 0:
+    gap = runner["duration_s"] - s["duration_s"]
+    if gap == 0:
         return f"{best['name']} and the next route tie on weather risk and travel time."
-    gap = f"{minutes:.0f} min" if minutes >= 1 else "under 1 min"
-    return f"Weather risk is equal, so {best['name']} wins on time ({gap} faster)."
+    return f"{best['name']} and {next_route['name']} have equal weather risk, and {best['name']} is {_duration(gap)} faster."
