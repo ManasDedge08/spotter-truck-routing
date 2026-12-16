@@ -109,3 +109,29 @@ class ApiTests(SimpleTestCase):
         for route in plan["routes"]:
             self.assertEqual(route["checkpoints"][-1]["eta"], route["arrival"])
             self.assertEqual(route["summary"]["miles_by_level"]["Low"], 550)
+
+
+class GeocodeFallbackTests(SimpleTestCase):
+    def setUp(self):
+        providers.cache.clear()
+
+    @patch("routing.providers._lookup")
+    def test_photon_answers_when_nominatim_refuses(self, lookup):
+        photon = {"features": [{"properties": {"name": "Chicago", "state": "Illinois", "country": "United States"},
+                                "geometry": {"coordinates": [-87.62, 41.88]}}]}
+        lookup.side_effect = [providers.ProviderError("403"), photon]
+        hit = providers.geocode("Chicago, IL")
+        self.assertEqual(hit, {"lat": 41.88, "lon": -87.62, "label": "Chicago, Illinois, United States"})
+        self.assertIn("photon", lookup.call_args.args[0])
+
+    @patch("routing.providers._lookup")
+    def test_no_match_from_photon_is_a_user_error(self, lookup):
+        lookup.side_effect = [providers.ProviderError("403"), {"features": []}]
+        with self.assertRaises(providers.InvalidTrip):
+            providers.geocode("Nowhereville")
+
+    @patch("routing.providers._lookup")
+    def test_both_geocoders_down_is_a_provider_error(self, lookup):
+        lookup.side_effect = providers.ProviderError("down")
+        with self.assertRaises(providers.ProviderError):
+            providers.geocode("Denver, CO")

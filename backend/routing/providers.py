@@ -1,4 +1,4 @@
-"""Third-party lookups: geocoding (Nominatim) and truck routing (Valhalla)."""
+"""Third-party lookups: geocoding (Nominatim, Photon) and routing (Valhalla, OSRM)."""
 
 import hashlib
 import math
@@ -36,8 +36,7 @@ _next_lookup = 0.0
 
 
 def geocode(query: str) -> dict:
-    """Place name (or "lat, lon") to {lat, lon, label}."""
-    global _next_lookup
+    """Place name (or "lat, lon") to {lat, lon, label}. Nominatim first, Photon if it is unreachable."""
     m = _LATLON.match(query)
     if m:
         lat, lon = float(m[1]), float(m[2])
@@ -48,33 +47,63 @@ def geocode(query: str) -> dict:
     key = "geocode:" + hashlib.sha1(query.strip().lower().encode()).hexdigest()
     if (hit := cache.get(key)) is not None:
         return hit
+    try:
+        hit = _nominatim(query)
+    except ProviderError:
+        hit = _photon(query)  # Nominatim refuses many shared cloud IPs (Render's included)
+    if hit is None:
+        raise InvalidTrip(f"Could not find '{query}'. Try including the state or country.")
+    cache.set(key, hit, 60 * 60 * 24)
+    return hit
+
+
+def _lookup(url: str, params: dict, query: str):
+    try:
+        resp = requests.get(url, params=params, headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT)
+        resp.raise_for_status()
+        return resp.json()
+    except (requests.RequestException, ValueError) as exc:
+        raise ProviderError(f"Geocoding failed for '{query}'") from exc
+
+
+def _place(lat, lon, label) -> dict:
+    try:
+        lat, lon = float(lat), float(lon)
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180) or not isinstance(label, str) or not label:
+            raise ValueError()
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ProviderError("Invalid geocoding response") from exc
+    return {"lat": lat, "lon": lon, "label": label}
+
+
+def _nominatim(query: str) -> dict | None:
+    global _next_lookup
     # Public Nominatim allows one request per second across the demo's worker threads.
     with _geo_lock:
         time.sleep(max(0.0, _next_lookup - time.monotonic()))
         _next_lookup = time.monotonic() + 1
-    try:
-        resp = requests.get(
-            settings.NOMINATIM_URL,
-            params={"q": query, "format": "json", "limit": 1},
-            headers={"User-Agent": USER_AGENT},
-            timeout=TIMEOUT,
-        )
-        resp.raise_for_status()
-        results = resp.json()
-    except requests.RequestException as exc:
-        raise ProviderError(f"Geocoding failed for '{query}'") from exc
+    results = _lookup(settings.NOMINATIM_URL, {"q": query, "format": "json", "limit": 1}, query)
     if results == []:
-        raise InvalidTrip(f"Could not find '{query}'. Try including the state or country.")
+        return None
     try:
-        lat, lon = float(results[0]["lat"]), float(results[0]["lon"])
-        label = results[0]["display_name"]
-        if not (-90 <= lat <= 90 and -180 <= lon <= 180) or not isinstance(label, str):
-            raise ValueError()
-    except (TypeError, KeyError, ValueError, OverflowError, IndexError) as exc:
+        first = results[0]
+        return _place(first["lat"], first["lon"], first["display_name"])
+    except (TypeError, KeyError, IndexError) as exc:
         raise ProviderError("Invalid geocoding response") from exc
-    hit = {"lat": lat, "lon": lon, "label": label}
-    cache.set(key, hit, 60 * 60 * 24)
-    return hit
+
+
+def _photon(query: str) -> dict | None:
+    data = _lookup(settings.PHOTON_URL, {"q": query, "limit": 1}, query)
+    try:
+        features = data["features"]
+        if not features:
+            return None
+        props = features[0]["properties"]
+        lon, lat = features[0]["geometry"]["coordinates"]
+        label = ", ".join(dict.fromkeys(props[k] for k in ("name", "state", "country") if props.get(k)))
+        return _place(lat, lon, label)
+    except (TypeError, KeyError, ValueError) as exc:
+        raise ProviderError("Invalid geocoding response") from exc
 
 
 def _valhalla(locations: list[dict], load_lb: float, alternates: int) -> list[dict]:

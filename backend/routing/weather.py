@@ -19,8 +19,10 @@ UNITS = {
 CACHE_S = 30 * 60
 
 
-RESOLUTIONS = (0.05, 0.1, 0.2, 0.3, 0.4, 0.5)  # degrees; finest first
-BUDGET = 450  # locations per plan; Open-Meteo's free tier allows ~600 per minute
+RESOLUTIONS = (0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.75, 1.0)  # degrees; finest first
+# Locations per plan. Open-Meteo's free tier counts each location against a per-IP quota
+# (600/min, 10,000/day) that shared hosting IPs also spend, so keep each plan small.
+BUDGET = 150
 
 
 def grid_key(lat: float, lon: float, res: float = 0.05) -> tuple[float, float]:
