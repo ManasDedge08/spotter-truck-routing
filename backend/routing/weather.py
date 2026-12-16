@@ -30,9 +30,9 @@ def grid_key(lat: float, lon: float, res: float = 0.05) -> tuple[float, float]:
     return round(round(lat / res) * res, 3), round(round(lon / res) * res, 3)
 
 
-def _fetch_batch(keys: list[tuple[float, float]], start: datetime, hours: int) -> dict:
+def _params(keys: list[tuple[float, float]], start: datetime, hours: int) -> dict:
     end = start + timedelta(hours=hours - 1)
-    params = {
+    return {
         "latitude": ",".join(f"{k[0]:.2f}" for k in keys),
         "longitude": ",".join(f"{k[1]:.2f}" for k in keys),
         "hourly": ",".join(UNITS),
@@ -42,6 +42,10 @@ def _fetch_batch(keys: list[tuple[float, float]], start: datetime, hours: int) -
         "start_hour": start.strftime("%Y-%m-%dT%H:00"),
         "end_hour": end.strftime("%Y-%m-%dT%H:00"),
     }
+
+
+def _fetch_batch(keys: list[tuple[float, float]], start: datetime, hours: int) -> dict:
+    params = _params(keys, start, hours)
     for attempt in range(2):
         try:
             resp = requests.get(
@@ -60,14 +64,18 @@ def _fetch_batch(keys: list[tuple[float, float]], start: datetime, hours: int) -
         if attempt or resp.status_code < 500:
             raise ProviderError(f"Weather service error ({resp.status_code})")
 
-    return _parse_forecast(resp, keys, start, hours)
+    try:
+        data = resp.json()
+    except ValueError as exc:
+        raise ProviderError("Incomplete weather forecast. Try an earlier departure or retry later.") from exc
+    return _parse_forecast(data, keys, start, hours)
 
 
-def _parse_forecast(resp: requests.Response, keys: list[tuple[float, float]], start: datetime, hours: int) -> dict:
+def _parse_forecast(data, keys: list[tuple[float, float]], start: datetime, hours: int) -> dict:
+    """Validate an Open-Meteo response (server- or browser-fetched) for `keys`, in order."""
     times = [(start + timedelta(hours=i)).strftime("%Y-%m-%dT%H:00") for i in range(hours)]
     out = {}
     try:
-        data = resp.json()
         if isinstance(data, dict):  # a single location comes back unwrapped
             data = [data]
         for i, (key, loc) in enumerate(zip(keys, data, strict=True)):
@@ -93,6 +101,54 @@ def _parse_forecast(resp: requests.Response, keys: list[tuple[float, float]], st
     return out
 
 
+def _floor_hour(t: datetime) -> datetime:
+    return t.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
+
+
+def _grid(points: list[tuple[float, float]]) -> tuple[list[tuple[float, float]], float]:
+    """Finest grid that keeps the plan within BUDGET forecast locations."""
+    for res in RESOLUTIONS:
+        keys = sorted({grid_key(*p, res) for p in points})
+        if len(keys) <= BUDGET:
+            return keys, res
+    raise ProviderError("Too many forecast locations. Try a shorter trip or wider checkpoint spacing.")
+
+
+class WeatherNeeded(Exception):
+    """The browser must fetch these Open-Meteo URLs and send the responses back."""
+
+    def __init__(self, urls: list[str]):
+        super().__init__("Forecasts needed")
+        self.urls = urls
+
+
+def supplied(forecasts):
+    """An hourly() stand-in that uses forecasts the browser fetched.
+
+    Hosting IPs are shared, and Open-Meteo's free quota is per IP, so the visitor's
+    browser fetches the forecasts and the server only validates and scores them.
+    First call (forecasts None) raises WeatherNeeded with the exact URLs to fetch.
+    """
+
+    def hourly_from_browser(points, start, hours):
+        start = _floor_hour(start)
+        keys, res = _grid(points)
+        batches = [keys[i : i + BATCH] for i in range(0, len(keys), BATCH)]
+        if forecasts is None:
+            raise WeatherNeeded([
+                requests.Request("GET", settings.OPEN_METEO_URL, params=_params(b, start, hours)).prepare().url
+                for b in batches
+            ])
+        if not isinstance(forecasts, list) or len(forecasts) != len(batches):
+            raise ProviderError("Forecasts do not match this trip. Plan the trip again.")
+        found = {}
+        for batch, data in zip(batches, forecasts):
+            found.update(_parse_forecast(data, batch, start, hours))
+        return (lambda lat, lon: found[grid_key(lat, lon, res)]), start, res
+
+    return hourly_from_browser
+
+
 def hourly(points: list[tuple[float, float]], start: datetime, hours: int):
     """Forecast series for each point, `hours` long, beginning at `start` floored to the hour (UTC).
 
@@ -100,13 +156,8 @@ def hourly(points: list[tuple[float, float]], start: datetime, hours: int):
     trips sampled every 10 miles still fit the free tier.
     Returns (lookup(lat, lon) -> {"wind", "gust", "rain", "snow"} lists, start_hour, resolution).
     """
-    start = start.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
-    for res in RESOLUTIONS:
-        keys = sorted({grid_key(*p, res) for p in points})
-        if len(keys) <= BUDGET:
-            break
-    else:
-        raise ProviderError("Too many forecast locations. Try a shorter trip or wider checkpoint spacing.")
+    start = _floor_hour(start)
+    keys, res = _grid(points)
     tag = f"wx:{start:%Y%m%d%H}:{hours}"
     found, missing = {}, []
     for k in keys:

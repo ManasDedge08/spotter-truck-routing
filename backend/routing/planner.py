@@ -120,12 +120,11 @@ def _heat_point(lat, lon, series, wind_start, precip_start, load_lb):
     }
 
 
-def plan(origin_q: str, dest_q: str, departure: datetime, load_lb: float, interval_mi: int) -> dict:
-    origin = providers.geocode(origin_q)
-    dest = providers.geocode(dest_q)
+def plan(origin: dict, dest: dict, departure: datetime, load_lb: float, interval_mi: int, forecasts=None) -> dict:
+    """Origin and destination arrive geocoded by the browser. Raises weather.WeatherNeeded
+    until the browser has sent the forecasts for this trip."""
     found = providers.routes(origin, dest, load_lb)
-
-    return build_plan(origin, dest, found, departure, load_lb, interval_mi, weather.hourly)
+    return build_plan(origin, dest, found, departure, load_lb, interval_mi, weather.supplied(forecasts))
 
 
 def build_plan(origin: dict, dest: dict, found: list[dict], departure: datetime, load_lb: float,

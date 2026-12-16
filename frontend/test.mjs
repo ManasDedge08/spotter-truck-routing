@@ -13,14 +13,35 @@ test('local departure survives the UTC round trip', () => {
   assert.equal(toLocalInput(new Date(localInputToIso(departure))), departure)
 })
 
+const trip = {origin: '41.88, -87.63', destination: '39.74, -104.99', load_lb: 42000, interval_mi: 25, departure: new Date().toISOString()}
+const placed = {...trip, origin: {lat: 41.88, lon: -87.63, label: '41.8800, -87.6300'},
+  destination: {lat: 39.74, lon: -104.99, label: '39.7400, -104.9900'}}
+
 test('trip failures stay visible instead of substituting the example', async t => {
-  const trip = {origin: 'Chicago', destination: 'Denver', load_lb: 42000, interval_mi: 25, departure: new Date().toISOString()}
   const signal = new AbortController().signal
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(url, '/api/plan')
-    assert.deepEqual(JSON.parse(options.body), trip)
+    assert.deepEqual(JSON.parse(options.body), placed)
     assert.equal(options.signal, signal)
-    return Response.json({ error: 'Forecast unavailable' }, { status: 502 })
+    return Response.json({ error: 'Routing unavailable' }, { status: 502 })
   })
-  await assert.rejects(planTrip(trip, signal), /Forecast unavailable/)
+  await assert.rejects(planTrip(trip, signal), /Routing unavailable/)
+})
+
+test('browser fetches the forecasts the server asks for, then sends them back', async t => {
+  const weatherUrl = 'https://api.open-meteo.com/v1/forecast?latitude=41.9'
+  const plan = {routes: [{}], heatmap: {hours: Array(49).fill('')}}
+  const posts = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url === weatherUrl) return Response.json({hourly: {}})
+    posts.push(JSON.parse(options.body))
+    return Response.json(posts.length === 1 ? {weather_urls: [weatherUrl]} : plan)
+  })
+  assert.deepEqual(await planTrip(trip, new AbortController().signal), plan)
+  assert.deepEqual(posts[1], {...placed, forecasts: [{hourly: {}}]})
+})
+
+test('server cannot point the browser at other hosts', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({weather_urls: ['https://evil.example/x']}))
+  await assert.rejects(planTrip(trip, new AbortController().signal), /Unexpected forecast address/)
 })

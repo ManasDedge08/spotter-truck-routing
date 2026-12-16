@@ -1,4 +1,5 @@
 import json
+import math
 from datetime import datetime, timedelta, timezone
 
 from django.http import JsonResponse
@@ -7,6 +8,7 @@ from django.views.decorators.http import require_GET, require_POST
 
 from . import planner
 from .providers import InvalidTrip, ProviderError
+from .weather import WeatherNeeded
 
 MAX_LOAD_LB = 120_000
 INTERVALS = (10, 25, 50)
@@ -14,6 +16,18 @@ INTERVALS = (10, 25, 50)
 
 def _bad(message: str, status: int = 400) -> JsonResponse:
     return JsonResponse({"error": message}, status=status)
+
+
+def _place(value) -> dict | None:
+    """A geocoded place from the browser, or None if it is malformed."""
+    if not isinstance(value, dict):
+        return None
+    lat, lon, label = value.get("lat"), value.get("lon"), value.get("label")
+    if type(lat) not in (int, float) or type(lon) not in (int, float) or not isinstance(label, str):
+        return None
+    if not (math.isfinite(lat) and math.isfinite(lon) and -90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    return {"lat": float(lat), "lon": float(lon), "label": label.strip()[:200] or f"{lat:.4f}, {lon:.4f}"}
 
 
 @require_GET
@@ -31,13 +45,10 @@ def plan(request):
 
     if not isinstance(body, dict):
         return _bad("Body must be a JSON object.")
-    origin, destination = body.get("origin"), body.get("destination")
-    if not all(isinstance(q, str) and q.strip() for q in (origin, destination)):
-        return _bad("Origin and destination are required.")
-    origin, destination = origin.strip(), destination.strip()
-    if max(len(origin), len(destination)) > 250:
-        return _bad("Use place names or coordinates up to 250 characters.")
-    if origin.casefold() == destination.casefold():
+    origin, destination = _place(body.get("origin")), _place(body.get("destination"))
+    if not origin or not destination:
+        return _bad("Origin and destination must each be {lat, lon, label}.")
+    if (origin["lat"], origin["lon"]) == (destination["lat"], destination["lon"]):
         return _bad("Origin and destination must differ.")
 
     try:
@@ -60,8 +71,12 @@ def plan(request):
     if interval not in INTERVALS:
         return _bad("Checkpoint interval must be 10, 25 or 50 miles.")
 
+    forecasts = body.get("forecasts")
     try:
-        result = planner.plan(origin, destination, departure, load_lb, interval)
+        result = planner.plan(origin, destination, departure, load_lb, interval, forecasts)
+    except WeatherNeeded as need:
+        # The visitor's browser fetches these and repeats the request with `forecasts`.
+        return JsonResponse({"weather_urls": need.urls})
     except InvalidTrip as exc:
         return _bad(str(exc))
     except ProviderError as exc:

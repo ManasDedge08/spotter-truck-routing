@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlparse
 
 from django.test import SimpleTestCase
 
@@ -68,7 +69,9 @@ class ProviderTests(SimpleTestCase):
 
 class ApiTests(SimpleTestCase):
     def setUp(self):
-        self.trip = {"origin": "40,-70", "destination": "42,-80", "load_lb": 40_000,
+        providers.cache.clear()
+        self.trip = {"origin": {"lat": 40, "lon": -70, "label": "A"},
+                     "destination": {"lat": 42, "lon": -80, "label": "B"}, "load_lb": 40_000,
                      "departure": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
 
     def post(self, data):
@@ -83,7 +86,8 @@ class ApiTests(SimpleTestCase):
         plan.assert_not_called()
 
     def test_invalid_coordinates_or_identical_places(self):
-        for destination in ("91,0", "40.0,-70.0"):
+        for destination in ({"lat": 91, "lon": 0, "label": "X"}, {"lat": 40.0, "lon": -70.0, "label": "A2"},
+                            "42,-80", {"lat": "42", "lon": -80, "label": "B"}):
             self.assertEqual(self.post({**self.trip, "destination": destination}).status_code, 400)
 
     @patch("routing.providers.routes", side_effect=providers.ProviderError("Unavailable"))
@@ -92,9 +96,9 @@ class ApiTests(SimpleTestCase):
         self.assertEqual(response.status_code, 502)
         self.assertEqual(response.json(), {"error": "Unavailable"})
 
-    @patch("routing.weather.hourly", side_effect=fake_weather())
+    @patch("routing.weather.supplied", return_value=fake_weather())
     @patch("routing.providers._valhalla")
-    def test_successful_plan_selects_only_the_fastest_calm_route(self, direct, hourly):
+    def test_successful_plan_selects_only_the_fastest_calm_route(self, direct, supplied):
         direct.return_value = [
             providers._route([(40, -70), (lat, -75), (42, -80)], [0, 18000, total], 550, total, "valhalla-truck")
             for lat, total in ((40, 39000), (41, 36500), (42, 41000))
@@ -110,28 +114,33 @@ class ApiTests(SimpleTestCase):
             self.assertEqual(route["checkpoints"][-1]["eta"], route["arrival"])
             self.assertEqual(route["summary"]["miles_by_level"]["Low"], 550)
 
+    @patch("routing.providers._valhalla")
+    def test_browser_fetches_forecasts_then_gets_the_plan(self, direct):
+        direct.return_value = [providers._route([(40, -70), (42, -80)], [0, 36000], 550, 36000, "valhalla-truck")]
+        first = self.post(self.trip).json()
+        urls = first["weather_urls"]
+        self.assertTrue(urls and all(u.startswith("https://api.open-meteo.com/") for u in urls))
+        calls = direct.call_count
 
-class GeocodeFallbackTests(SimpleTestCase):
-    def setUp(self):
-        providers.cache.clear()
+        def calm(url):
+            query = parse_qs(urlparse(url).query)
+            start = datetime.strptime(query["start_hour"][0], "%Y-%m-%dT%H:%M")
+            end = datetime.strptime(query["end_hour"][0], "%Y-%m-%dT%H:%M")
+            times = [(start + timedelta(hours=h)).strftime("%Y-%m-%dT%H:00")
+                     for h in range(int((end - start).total_seconds() // 3600) + 1)]
+            zero = [0] * len(times)
+            one = {"hourly_units": {"wind_speed_10m": "mp/h", "wind_gusts_10m": "mp/h", "rain": "inch",
+                                    "showers": "inch", "snowfall": "inch"},
+                   "hourly": {"time": times, "wind_speed_10m": [5] * len(times), "wind_gusts_10m": zero,
+                              "rain": zero, "showers": zero, "snowfall": zero}}
+            return [one] * len(query["latitude"][0].split(","))
 
-    @patch("routing.providers._lookup")
-    def test_photon_answers_when_nominatim_refuses(self, lookup):
-        photon = {"features": [{"properties": {"name": "Chicago", "state": "Illinois", "country": "United States"},
-                                "geometry": {"coordinates": [-87.62, 41.88]}}]}
-        lookup.side_effect = [providers.ProviderError("403"), photon]
-        hit = providers.geocode("Chicago, IL")
-        self.assertEqual(hit, {"lat": 41.88, "lon": -87.62, "label": "Chicago, Illinois, United States"})
-        self.assertIn("photon", lookup.call_args.args[0])
+        plan = self.post({**self.trip, "forecasts": [calm(u) for u in urls]}).json()
+        self.assertEqual(direct.call_count, calls)  # routes reused from the first request
+        self.assertEqual(plan["routes"][0]["summary"]["max_level"], "Low")
 
-    @patch("routing.providers._lookup")
-    def test_no_match_from_photon_is_a_user_error(self, lookup):
-        lookup.side_effect = [providers.ProviderError("403"), {"features": []}]
-        with self.assertRaises(providers.InvalidTrip):
-            providers.geocode("Nowhereville")
-
-    @patch("routing.providers._lookup")
-    def test_both_geocoders_down_is_a_provider_error(self, lookup):
-        lookup.side_effect = providers.ProviderError("down")
-        with self.assertRaises(providers.ProviderError):
-            providers.geocode("Denver, CO")
+    def test_forecasts_for_another_trip_are_rejected(self):
+        with patch("routing.providers._valhalla", return_value=[
+                providers._route([(40, -70), (42, -80)], [0, 36000], 550, 36000, "valhalla-truck")]):
+            response = self.post({**self.trip, "forecasts": []})
+        self.assertEqual(response.status_code, 502)

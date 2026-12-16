@@ -64,14 +64,12 @@ def fake_weather(storm_from_lon=None):
 class PlanTests(SimpleTestCase):
     def setUp(self):
         self.departure = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(hours=1)
-        geocode = mock.patch("routing.providers.geocode", side_effect=lambda q: {"lat": 0, "lon": 0, "label": q})
-        geocode.start()
-        self.addCleanup(geocode.stop)
 
     def run_plan(self, routes, wx, load_lb=42_000, interval=25):
         with mock.patch("routing.providers.routes", return_value=routes), \
-             mock.patch("routing.weather.hourly", side_effect=wx):
-            return planner.plan("A", "B", self.departure, load_lb, interval)
+             mock.patch("routing.weather.supplied", return_value=wx):
+            return planner.plan({"lat": 0, "lon": 0, "label": "A"}, {"lat": 0, "lon": 1, "label": "B"},
+                                self.departure, load_lb, interval)
 
     def test_heavy_load_in_strong_wind_avoids_the_windy_route(self):
         fast_windy = straight_route(100, mph=60)

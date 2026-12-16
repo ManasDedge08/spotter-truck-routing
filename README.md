@@ -38,7 +38,7 @@ The tests run without external services. Build first to include the test that ch
 
 ## How a route wins
 
-- **Route options.** Django geocodes with Nominatim and falls back to Photon when Nominatim refuses the server (it blocks many shared cloud IPs). Valhalla uses a truck profile with a 35,000 lb vehicle plus cargo. If there are too few alternatives, the planner tries intermediate waypoints and filters duplicate, overlapping or excessive detours. Some trips have fewer than three viable options. Roadwise shows that explicitly.
+- **Route options.** The browser geocodes with Nominatim and falls back to Photon. Valhalla uses a truck profile with a 35,000 lb vehicle plus cargo. If there are too few alternatives, the planner tries intermediate waypoints and filters duplicate, overlapping or excessive detours. Some trips have fewer than three viable options. Roadwise shows that explicitly.
 - **Sampling.** The planner aligns cumulative geometry distance and maneuver times with provider totals. It interpolates positions and ETAs every 10, 25 or 50 miles, including both endpoints. A sample within half a mile of the destination merges into the destination. The browser shows times in its own zone. Forecast requests use UTC.
 - **Weather.** Open-Meteo provides hourly forecasts. Wind uses the nearest hourly sustained speed. Rain plus showers and snowfall use the accumulation for the hour ending at or immediately after the ETA. Missing or incomplete readings fail the request instead of being treated as calm weather.
 - **Checkpoint risk.** The worst of load-adjusted wind, rain and snow wins. At shared boundaries the higher band applies, except that exactly 1 inch of rain or 3 inches of snow per hour remains Severe.
@@ -58,13 +58,17 @@ Each stretch takes the worse rating of its endpoints. Average risk is the sum of
 ## Implementation and limits
 
 - React and TypeScript render the comparison. MapLibre draws route lines and checkpoints from GeoJSON. A canvas raster shades weather intensity by risk. Each plan includes 49 frames of forecast data for up to 160 corridor cells. Time changes reuse this data without a new forecast request.
-- Django batches weather lookups and caches them for 30 minutes. Nearby points share cells, starting at 0.05° and coarsening up to 1° to stay within 150 locations per plan. Open-Meteo's free quota is per IP, and on shared hosting other apps spend it too, so each plan asks for as few locations as it can. This trades local precision for coverage on long trips. Provider quotas and forecast horizon can still limit results.
+- **Who fetches what.** The free geocoders and Open-Meteo limit requests per IP address, and Render's free tier shares outgoing IPs with other apps, so from the server they refused us. The visitor's browser therefore looks up places and forecasts, and Django does everything else:
+  1. The browser geocodes origin and destination and posts the coordinates to `/api/plan`.
+  2. Django finds the routes, picks the forecast locations and answers with the exact Open-Meteo URLs to fetch.
+  3. The browser fetches them and posts the trip again with the raw responses. Django validates units, times and every value, then samples, scores and ranks. Routes are cached for 30 minutes, so the second request does not route again.
+- Nearby points share forecast cells, starting at 0.05° and coarsening up to 1° to stay within 150 locations per plan. This trades local precision for coverage on long trips. This trades local precision for coverage on long trips. Provider quotas and forecast horizon can still limit results.
 - Trips beyond the public truck server's 1,495 km straight-line cutoff use **OSRM car routing** and display a warning. These alternatives do not check truck restrictions. ETAs exclude stops, legal driving breaks and real-time traffic. This is a comparison tool, not turn-by-turn navigation or a dispatch clearance.
 - Live searches send locations to external providers. The labeled example uses illustrative paths and a simulated storm through the same planner. It never replaces a live API result.
 
 ### API and deployment
 
-`POST /api/plan` accepts JSON with `origin`, `destination`, `departure` (ISO 8601 with offset, up to seven days ahead), `load_lb` (0–120,000) and `interval_mi` (10, 25 or 50). It returns routes, a recommendation and the hourly grid. Invalid requests return 400. Provider failures return 502. `GET /api/example` returns the simulation. `GET /api/health` checks readiness without calling providers.
+`POST /api/plan` accepts JSON with `origin` and `destination` as `{lat, lon, label}`, `departure` (ISO 8601 with offset, up to seven days ahead), `load_lb` (0–120,000) and `interval_mi` (10, 25 or 50). Without `forecasts` it returns `{"weather_urls": [...]}`; with `forecasts` (the Open-Meteo responses, in the same order) it returns routes, a recommendation and the hourly grid. Invalid requests return 400. Provider failures return 502. `GET /api/example` returns the simulation. `GET /api/health` checks readiness without calling providers.
 
 [render.yaml](render.yaml) defines one free web service. Gunicorn runs one worker with four threads so geocoding and cache state are shared. WhiteNoise serves the built React app. For other hosts set `DJANGO_DEBUG=0`, a private `DJANGO_SECRET_KEY` and comma-separated `DJANGO_ALLOWED_HOSTS`. Provider endpoints are configurable in [settings.py](backend/config/settings.py).
 

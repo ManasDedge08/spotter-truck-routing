@@ -66,17 +66,101 @@ export interface TripRequest {
   interval_mi: 10 | 25 | 50
 }
 
-export async function planTrip(req: TripRequest | null, signal: AbortSignal): Promise<Plan> {
-  const res = await fetch(req ? '/api/plan' : '/api/example', req ? {
+export interface Place { lat: number; lon: number; label: string }
+
+const LATLON = /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/
+const places = new Map<string, Place>()
+
+async function getJson(url: string, signal: AbortSignal): Promise<unknown> {
+  const res = await fetch(url, { signal })
+  if (!res.ok) throw new Error(String(res.status))
+  return res.json()
+}
+
+async function nominatim(q: string, signal: AbortSignal): Promise<Place | null> {
+  const hits = await getJson(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`, signal) as
+    { lat: string; lon: string; display_name: string }[]
+  return hits[0] ? { lat: Number(hits[0].lat), lon: Number(hits[0].lon), label: hits[0].display_name } : null
+}
+
+async function photon(q: string, signal: AbortSignal): Promise<Place | null> {
+  const data = await getJson(`https://photon.komoot.io/api/?limit=1&q=${encodeURIComponent(q)}`, signal) as
+    { features: { geometry: { coordinates: [number, number] }; properties: Record<string, string | undefined> }[] }
+  const hit = data.features[0]
+  if (!hit) return null
+  const { name, state, country } = hit.properties
+  const label = [...new Set([name, state, country].filter(Boolean))].join(', ')
+  return { lat: hit.geometry.coordinates[1], lon: hit.geometry.coordinates[0], label }
+}
+
+/** Place name or "lat, lon" to coordinates, looked up from the visitor's browser. */
+export async function geocode(query: string, signal: AbortSignal): Promise<Place> {
+  const m = LATLON.exec(query)
+  if (m) return { lat: Number(m[1]), lon: Number(m[2]), label: `${Number(m[1]).toFixed(4)}, ${Number(m[2]).toFixed(4)}` }
+  const key = query.trim().toLowerCase()
+  const cached = places.get(key)
+  if (cached) return cached
+  let place: Place | null
+  try {
+    place = await nominatim(query, signal)
+  } catch (err) {
+    if (signal.aborted) throw err
+    try {
+      place = await photon(query, signal)
+    } catch (err2) {
+      if (signal.aborted) throw err2
+      throw new Error(`Place search is unavailable. Try "lat, lon" for ${query}.`)
+    }
+  }
+  if (!place || !Number.isFinite(place.lat) || !Number.isFinite(place.lon)) {
+    throw new Error(`Could not find "${query}". Try including the state.`)
+  }
+  places.set(key, place)
+  return place
+}
+
+async function postPlan(body: object, signal: AbortSignal) {
+  const res = await fetch('/api/plan', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(req),
+    body: JSON.stringify(body),
     signal,
-  } : { signal })
-  const body = await res.json().catch(() => null)
-  if (!res.ok) throw new Error(body?.error ?? `Request failed (${res.status})`)
+  })
+  const data = await res.json().catch(() => null)
+  if (!res.ok) throw new Error(data?.error ?? `Request failed (${res.status})`)
+  return data
+}
+
+/** Forecasts are fetched by the browser: Open-Meteo's free quota is per IP, and hosting IPs are shared. */
+async function fetchForecasts(urls: string[], signal: AbortSignal): Promise<unknown[]> {
+  return Promise.all(urls.map(async url => {
+    if (!url.startsWith('https://api.open-meteo.com/')) throw new Error('Unexpected forecast address.')
+    const res = await fetch(url, { signal })
+    if (res.status === 429) throw new Error('The weather service is busy. Try again in a minute.')
+    if (!res.ok) throw new Error(`Weather service error (${res.status}).`)
+    return res.json()
+  }))
+}
+
+function checkPlan(body: Plan | null): Plan {
   if (!body?.routes?.length || body.heatmap?.hours?.length !== 49) {
     throw new Error('Incomplete trip data. Please try again.')
   }
-  return body as Plan
+  return body
+}
+
+export async function planTrip(req: TripRequest | null, signal: AbortSignal): Promise<Plan> {
+  if (!req) {
+    const res = await fetch('/api/example', { signal })
+    const body = await res.json().catch(() => null)
+    if (!res.ok) throw new Error(body?.error ?? `Request failed (${res.status})`)
+    return checkPlan(body)
+  }
+  const origin = await geocode(req.origin, signal)
+  const destination = await geocode(req.destination, signal)
+  const trip = { ...req, origin, destination }
+  const first = await postPlan(trip, signal)
+  if (!first.weather_urls) return checkPlan(first)
+  const forecasts = await fetchForecasts(first.weather_urls, signal)
+  return checkPlan(await postPlan({ ...trip, forecasts }, signal))
 }

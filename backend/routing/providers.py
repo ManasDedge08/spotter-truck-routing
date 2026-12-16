@@ -1,11 +1,8 @@
-"""Third-party lookups: geocoding (Nominatim, Photon) and routing (Valhalla, OSRM)."""
+"""Truck routing from Valhalla, with OSRM for trips the public Valhalla server refuses."""
 
 import hashlib
 import math
-import re
-import time
 from concurrent.futures import ThreadPoolExecutor
-from threading import Lock
 
 import requests
 from django.conf import settings
@@ -26,84 +23,6 @@ class InvalidTrip(ValueError):
 
 class ProviderError(Exception):
     """A third-party service failed or returned nothing usable."""
-
-
-_LATLON = re.compile(r"^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$")
-
-
-_geo_lock = Lock()
-_next_lookup = 0.0
-
-
-def geocode(query: str) -> dict:
-    """Place name (or "lat, lon") to {lat, lon, label}. Nominatim first, Photon if it is unreachable."""
-    m = _LATLON.match(query)
-    if m:
-        lat, lon = float(m[1]), float(m[2])
-        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
-            raise InvalidTrip(f"Coordinates out of range: {query}")
-        return {"lat": lat, "lon": lon, "label": f"{lat:.4f}, {lon:.4f}"}
-
-    key = "geocode:" + hashlib.sha1(query.strip().lower().encode()).hexdigest()
-    if (hit := cache.get(key)) is not None:
-        return hit
-    try:
-        hit = _nominatim(query)
-    except ProviderError:
-        hit = _photon(query)  # Nominatim refuses many shared cloud IPs (Render's included)
-    if hit is None:
-        raise InvalidTrip(f"Could not find '{query}'. Try including the state or country.")
-    cache.set(key, hit, 60 * 60 * 24)
-    return hit
-
-
-def _lookup(url: str, params: dict, query: str):
-    try:
-        resp = requests.get(url, params=params, headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT)
-        resp.raise_for_status()
-        return resp.json()
-    except (requests.RequestException, ValueError) as exc:
-        raise ProviderError(f"Geocoding failed for '{query}'") from exc
-
-
-def _place(lat, lon, label) -> dict:
-    try:
-        lat, lon = float(lat), float(lon)
-        if not (-90 <= lat <= 90 and -180 <= lon <= 180) or not isinstance(label, str) or not label:
-            raise ValueError()
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise ProviderError("Invalid geocoding response") from exc
-    return {"lat": lat, "lon": lon, "label": label}
-
-
-def _nominatim(query: str) -> dict | None:
-    global _next_lookup
-    # Public Nominatim allows one request per second across the demo's worker threads.
-    with _geo_lock:
-        time.sleep(max(0.0, _next_lookup - time.monotonic()))
-        _next_lookup = time.monotonic() + 1
-    results = _lookup(settings.NOMINATIM_URL, {"q": query, "format": "json", "limit": 1}, query)
-    if results == []:
-        return None
-    try:
-        first = results[0]
-        return _place(first["lat"], first["lon"], first["display_name"])
-    except (TypeError, KeyError, IndexError) as exc:
-        raise ProviderError("Invalid geocoding response") from exc
-
-
-def _photon(query: str) -> dict | None:
-    data = _lookup(settings.PHOTON_URL, {"q": query, "limit": 1}, query)
-    try:
-        features = data["features"]
-        if not features:
-            return None
-        props = features[0]["properties"]
-        lon, lat = features[0]["geometry"]["coordinates"]
-        label = ", ".join(dict.fromkeys(props[k] for k in ("name", "state", "country") if props.get(k)))
-        return _place(lat, lon, label)
-    except (TypeError, KeyError, ValueError) as exc:
-        raise ProviderError("Invalid geocoding response") from exc
 
 
 def _valhalla(locations: list[dict], load_lb: float, alternates: int) -> list[dict]:
@@ -275,6 +194,16 @@ def routes(origin: dict, dest: dict, load_lb: float, want: int = 3) -> list[dict
     ends = [{"lat": origin["lat"], "lon": origin["lon"]}, {"lat": dest["lat"], "lon": dest["lon"]}]
     if ends[0] == ends[1]:
         raise InvalidTrip("Origin and destination must differ.")
+    # A plan is requested twice (before and after the browser fetches forecasts).
+    key = "routes:" + hashlib.sha1(repr((ends, round(load_lb), want)).encode()).hexdigest()
+    if (hit := cache.get(key)) is not None:
+        return hit
+    found = _find_routes(origin, dest, ends, load_lb, want)
+    cache.set(key, found, 30 * 60)
+    return found
+
+
+def _find_routes(origin: dict, dest: dict, ends: list[dict], load_lb: float, want: int) -> list[dict]:
     use_valhalla = _straight_km(ends) <= VALHALLA_MAX_KM
     direct = _valhalla(ends, load_lb, alternates=want - 1) if use_valhalla else _osrm(ends, alternatives=True)
     found = []
